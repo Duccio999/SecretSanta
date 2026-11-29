@@ -1,37 +1,1445 @@
-'use client';
-import {useState, useEffect, FormEvent} from 'react';
-import {Gift, ArrowUpRight, ArrowRight, Plus, X, Copy, Check, LockKeyhole, Sparkles, CalendarDays, MapPin, Users, ChevronLeft, Mail, Share2, Snowflake, TreePine} from 'lucide-react';
-import {motion, AnimatePresence, useReducedMotion} from 'motion/react';
-import Photo from './photo';
-import {supabase, configured} from '@/lib/supabase';
-type Event = {id:string;name:string;exchange_date:string;budget:number;location:string;description:string;rules:string;invite_code:string;organizer_id:string;status:string};
-type Member = {user_id:string;name:string;avatar:string;viewed:boolean;photo_path?:string;photo_url?:string};
-const demo:Event={id:'demo',name:'Natale con i soliti',exchange_date:'2026-12-24',budget:25,location:'A casa di Giulia',description:'Stesse persone, nuove sorprese. Ci vediamo sotto l’albero!',rules:'Un pensiero scelto con cura. Niente buoni regalo!',invite_code:'DEMO',organizer_id:'demo',status:'open'};
-const demoMembers:Member[]=['Giulia','Lorenzo','Sofia','Matteo','Alice','Tu'].map((name,i)=>({user_id:String(i),name,avatar:['🎄','🦊','⭐','🧣','🍊','🎁'][i],viewed:false}));
-function Present({open=false}:{open?:boolean}) {return <div className={`present ${open?'opened':''}`}><div className="bow left"/><div className="bow right"/><div className="lid"/><div className="box"/><div className="ribbon"/><div className="gift-tag">per te, da qualcuno ♡</div></div>}
-export default function Home(){
- const [opening,setOpening]=useState(false);
- const [screen,setScreen]=useState('home'),[modal,setModal]=useState(''),[event,setEvent]=useState<Event>(demo),[members,setMembers]=useState<Member[]>(demoMembers),[email,setEmail]=useState(''),[uid,setUid]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false),[code,setCode]=useState(''),[revealed,setRevealed]=useState(false),[recipient,setRecipient]=useState<{name:string;avatar:string;wishes:string;photo_path?:string;photo_url?:string}|null>(null),[wishes,setWishes]=useState(''),[mine,setMine]=useState<Event[]>([]),[copied,setCopied]=useState(false),[exFrom,setExFrom]=useState(''),[exTo,setExTo]=useState('');
- const reduced=useReducedMotion(); const isDemo=event.id==='demo'; const organizer=isDemo||uid===event.organizer_id;
- useEffect(()=>{const invite=new URLSearchParams(location.search).get('invito');if(invite){setCode(invite);setModal('join')}if(!supabase)return;supabase.auth.getSession().then(({data})=>setUid(data.session?.user.id||''));const {data}=supabase.auth.onAuthStateChange((_,session)=>setUid(session?.user.id||''));return()=>data.subscription.unsubscribe()},[]);
- useEffect(()=>{if(uid&&supabase)supabase.from('events').select('*').then(({data})=>setMine(data||[]))},[uid]);
- useEffect(()=>{if(screen!=='group'||isDemo||!supabase)return;supabase.rpc('get_my_wishes',{event_id:event.id}).then(({data})=>setWishes(data||''));const refresh=()=>{supabase!.from('events').select('*').eq('id',event.id).single().then(({data})=>{if(data)setEvent(data)});return supabase!.rpc('group_members',{event_id:event.id}).then(async({data})=>{if(data){const resolved=await Promise.all(data.map(async(m:Member)=>{if(!m.photo_path)return m;const {data:url}=await supabase!.storage.from('avatars').createSignedUrl(m.photo_path,600);return {...m,photo_url:url?.signedUrl}}));setMembers(resolved)}})};refresh();const timer=setInterval(refresh,5000);return()=>clearInterval(timer)},[screen,event.id,isDemo]);
- function message(error:unknown){setNotice(error instanceof Error?error.message:typeof error==='object'&&error&&'message'in error?String(error.message):'Operazione non riuscita. Riprova.');}
- async function run(fn:()=>Promise<void>){setBusy(true);setNotice('');try{await fn()}catch(e){message(e)}finally{setBusy(false)}}
- function requireBackend(){if(!supabase)throw Error('I gruppi reali richiedono la configurazione Supabase. Puoi esplorare la demo.');if(!uid){setModal('login');throw Error('Accedi tramite email per continuare.')}}
- async function login(e:FormEvent){e.preventDefault();await run(async()=>{if(!supabase)throw Error('Accesso non disponibile: configura Supabase.');const {error}=await supabase.auth.signInWithOtp({email,options:{emailRedirectTo:location.href}});if(error)throw error;setNotice('Controlla la tua email: ti abbiamo inviato il link di accesso.')})}
- async function create(e:FormEvent<HTMLFormElement>){e.preventDefault();const f=new FormData(e.currentTarget);await run(async()=>{requireBackend();const {data,error}=await supabase!.rpc('create_event',{event_name:f.get('name'),member_name:f.get('organizer'),event_date:f.get('date'),event_budget:Number(f.get('budget')),event_location:f.get('location'),event_description:f.get('description'),event_rules:f.get('rules')});if(error)throw error;setEvent(data);setMembers([]);setModal('');setScreen('group')})}
- async function join(e:FormEvent<HTMLFormElement>){e.preventDefault();const f=new FormData(e.currentTarget);await run(async()=>{requireBackend();const {data,error}=await supabase!.rpc('join_event',{code:code.trim().toUpperCase(),member_name:f.get('name'),member_avatar:f.get('avatar')});if(error)throw error;if(!data)throw Error('Invito non disponibile. Controlla il codice.');setEvent(data);setMembers([]);setModal('');setScreen('group')})}
- async function draw(){await run(async()=>{if(isDemo){setEvent({...event,status:'drawn'});return}const {error}=await supabase!.rpc('draw_event',{event_id:event.id});if(error)throw error;setEvent({...event,status:'drawn'})})}
- async function reveal(){await run(async()=>{setOpening(true);try{if(isDemo)setRecipient({name:'Giulia',avatar:'🎄',wishes:'Un buon romanzo, tè alla cannella e qualcosa fatto a mano. Adoro il verde bosco.'});else{const {data,error}=await supabase!.rpc('my_recipient',{event_id:event.id});if(error)throw error;if(data?.photo_path){const {data:url}=await supabase!.storage.from('avatars').createSignedUrl(data.photo_path,600);data.photo_url=url?.signedUrl}setRecipient(data)}if(!reduced)await new Promise(resolve=>setTimeout(resolve,650));setRevealed(true)}finally{setOpening(false)}})}
- async function share(){const link=`${location.origin}/?invito=${event.invite_code}`;if(navigator.share){try{await navigator.share({title:event.name,text:'Ti aspettiamo sotto l’albero!',url:link})}catch{}}else{await navigator.clipboard.writeText(link);setCopied(true);setTimeout(()=>setCopied(false),2500)}}
- async function manage(operation:string,payload:Record<string,unknown>={}){await run(async()=>{if(isDemo){setNotice('Questa azione è disponibile nei gruppi reali.');return}const {error}=await supabase!.rpc('manage_event',{event_id:event.id,operation,payload});if(error)throw error;if(operation==='delete'){setScreen('home');setModal('')}else if(['reset','close','reopen'].includes(operation)){const {data}=await supabase!.from('events').select('*').eq('id',event.id).single();if(data)setEvent(data);setRevealed(false);setModal('');setNotice(operation==='reset'?'Estrazione annullata. Condividi il nuovo invito con tutti: i risultati precedenti non sono più validi.':'Stato delle iscrizioni aggiornato.')}else if(operation==='remove'){setMembers(members.filter(m=>m.user_id!==payload.user_id))}else setNotice('Modifiche salvate.')})}
- useEffect(()=>{if(!modal)return;const previous=document.activeElement as HTMLElement;const handler=(e:KeyboardEvent)=>{if(e.key==='Escape')setModal('');if(e.key==='Tab'){const nodes=Array.from(document.querySelectorAll<HTMLElement>('.modal button:not(:disabled),.modal input,.modal textarea,.modal select,.modal a[href]'));const first=nodes[0],last=nodes.at(-1);if(e.shiftKey&&document.activeElement===first){e.preventDefault();last?.focus()}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first?.focus()}}};document.addEventListener('keydown',handler);return()=>{document.removeEventListener('keydown',handler);previous?.focus()}},[modal]);
- const days=Math.max(0,Math.ceil((new Date(event.exchange_date+'T00:00:00').getTime()-Date.now())/86400000));
- return <><header><a href="/" className="brand"><TreePine size={25}/> sottolalbero</a><nav><button onClick={()=>document.getElementById('come-funziona')?.scrollIntoView({behavior:'smooth'})}>Come funziona</button><button onClick={()=>setModal(uid?'groups':'login')}>{uid?'I miei gruppi':'Accedi'} <ArrowUpRight size={15}/></button></nav></header>
- <AnimatePresence mode="wait">{screen==='home'?<motion.main key="home" initial={{opacity:0}} animate={{opacity:1}}><section className="hero"><div className="hero-copy"><div className="eyebrow"><span/> IL NATALE È PIÙ BELLO CON UN SEGRETO</div><h1>Il regalo è un mistero.<br/>La gioia, <em>no.</em></h1><p>Le persone giuste. Un nome a sorpresa.<br/>Un pensiero che dice: ti conosco.<br/>Il tuo Secret Santa comincia qui.</p><div className="hero-actions"><button className="primary" onClick={()=>setModal('create')}>Organizza un Secret Santa <ArrowUpRight size={19}/></button><button className="text-button" onClick={()=>setModal('join')}>Ho un invito <ArrowRight size={17}/></button></div><div className="hero-note"><LockKeyhole size={14}/> Gratis. Segreto. Fatto per stare insieme.</div></div><div className="hero-art"><div className="snow" aria-hidden="true">{Array.from({length:9},(_,i)=><i key={i} style={{left:`${i*11+4}%`,animationDelay:`${i*.7}s`}}/>)}</div><div className="orbit orbit-one"/><div className="orbit orbit-two"/><span className="star s1">✧</span><span className="star s2">✦</span><span className="star s3">✧</span><div className="art-label">UN PICCOLO SEGRETO<br/>UNA GRANDE SORPRESA</div><motion.button aria-label="Apri il regalo dimostrativo" className="present-button" whileHover={reduced?{}:{rotate:-3,y:-8}} onClick={()=>{setEvent(demo);setMembers(demoMembers);setRevealed(false);setScreen('group')}}><Present/></motion.button><span className="hand-note">psst… tocca il regalo <span><ArrowUpRight size={38}/></span></span><div className="art-seal">SCELTO DAL CASO<br/><b>donato col cuore</b></div></div></section><div className="ribbon-strip"><span>POCO BUDGET, TANTO PENSIERO</span><Snowflake size={17}/><span>NESSUNO RESTA SENZA REGALO</span><Snowflake size={17}/><span>IL BELLO È LA SORPRESA</span><Snowflake size={17}/><span>POCO BUDGET, TANTO PENSIERO</span></div><section className="steps" id="come-funziona"><div className="section-heading"><div><div className="eyebrow">IL RITO PIÙ BELLO DELLE FESTE</div><h2>Tre passi. <em>Mille sorrisi.</em></h2></div><p>Alla logistica pensiamo noi.<br/>Tu pensa a quel regalo perfetto.</p></div><div className="step-grid">{[['01','Raduna i tuoi','Amici, famiglia o colleghi. Crea il gruppo, scegli data e budget, condividi l’invito.','✉︎'],['02','Lascia fare al caso','Ognuno riceve un nome. Nessuno sé stesso. Il segreto resta tra te e il tuo regalo.','✧'],['03','Fai brillare qualcuno','Scopri i suoi desideri, scegli con cura e ritrovatevi per scartare la felicità.','♧']].map(([n,t,d,icon])=><article key={n}><div className="step-top"><span>{n}</span><b>{icon}</b></div><h3>{t}</h3><p>{d}</p></article>)}</div></section><section className="privacy-banner"><LockKeyhole size={36}/><div><h2>I segreti sono al sicuro.</h2><p>Ogni persona vede soltanto il proprio destinatario.<br/>Anche chi organizza si gode la sorpresa.</p></div><span>Solo tu.<br/><em>E la magia.</em></span></section><section className="last-call"><span>✷</span><h2>Le cose belle si fanno <em>insieme.</em></h2><button className="primary" onClick={()=>setModal('create')}>Metti il primo regalo sotto l’albero <Plus size={18}/></button></section></motion.main>:<motion.main key="group" className="group-page" initial={{opacity:0}} animate={{opacity:1}}><button className="text-button" onClick={()=>setScreen('home')}><ChevronLeft size={16}/> Torna all’inizio</button>{isDemo&&<div className="demo-banner">Gruppo dimostrativo · Dati fittizi, nessun invito reale <button onClick={()=>setModal('create')}>Crea il tuo <ArrowUpRight size={14}/></button></div>}<section className="group-hero"><div><div className="eyebrow">{days===0?'È IL MOMENTO DI SCAMBIARE I REGALI':event.status==='drawn'?'IL SEGRETO È PRONTO':event.status==='closed'?'ISCRIZIONI CHIUSE':'ISCRIZIONI APERTE'}</div><h1>{event.name}</h1><p>{event.description}</p><div className="event-meta"><span><CalendarDays size={17}/>{new Date(event.exchange_date+'T12:00:00').toLocaleDateString('it-IT',{day:'numeric',month:'long'})}</span><span><Gift size={17}/>€{event.budget} a pensiero</span>{event.location&&<span><MapPin size={17}/>{event.location}</span>}</div></div><div className="countdown"><strong>{days}</strong><span>GIORNI ALLA MERAVIGLIA</span></div></section>{organizer&&<div className="organizer-actions"><button className="text-button" onClick={()=>setModal('settings')}>Impostazioni del gruppo <ArrowUpRight size={15}/></button><button className="text-button" onClick={()=>{const text=encodeURIComponent(`Promemoria: ${event.name}, ${event.exchange_date}. Budget €${event.budget}. Ti aspettiamo!`);window.open(`https://wa.me/?text=${text}`,'_blank','noopener,noreferrer')}}>Promemoria WhatsApp <Share2 size={15}/></button></div>}<div className="group-columns"><section><div className="section-heading"><h2>La bella compagnia <small>{members.length}</small></h2><button className="text-button" onClick={()=>isDemo?setNotice('La demo non genera inviti. Crea un gruppo reale.'):share()}>{copied?<Check size={16}/>:<Share2 size={16}/>} Invita</button></div><div className="members">{members.map(m=><div className="member" key={m.user_id}><span>{m.photo_url?<img src={m.photo_url} alt={`Photo de ${m.name}`}/>:m.avatar}</span><b>{m.name}</b>{organizer&&event.status==='drawn'&&<small>{m.viewed?'Sorpresa aperta':'In attesa'}</small>}{organizer&&!isDemo&&event.status==='open'&&m.user_id!==uid&&<button className="remove-member" aria-label={`Rimuovi ${m.name}`} onClick={()=>{if(window.confirm(`Rimuovere ${m.name} dal gruppo?`))manage('remove',{user_id:m.user_id})}}><X size={12}/></button>}</div>)}</div><section className="rules"><div className="eyebrow">IL NOSTRO PATTO</div><h3>Un pensiero, non una gara.</h3><p>{event.rules||'Rispettiamo il budget e scegliamo con il cuore.'}</p></section><form className="wish-form" onSubmit={e=>{e.preventDefault();run(async()=>{if(!isDemo){const {error}=await supabase!.rpc('save_wishes',{event_id:event.id,content:wishes});if(error)throw error}setNotice('Lista dei desideri salvata'+(isDemo?' nella demo.':'.'))})}}><button type="button" className="text-button" onClick={()=>setModal('photo')}>Scegli o scatta la tua foto <Plus size={14}/></button><h3>La tua letterina</h3><p>La leggerà soltanto chi ti farà il regalo.</p><textarea aria-label="I tuoi desideri" value={wishes} onChange={e=>setWishes(e.target.value)} maxLength={3000} placeholder="Idee regalo, hobby, colori, taglie… e cosa evitare."/><button className="secondary">Salva i desideri <Check size={16}/></button></form>{organizer&&!isDemo&&event.status==='open'&&<form className="rules" onSubmit={e=>{e.preventDefault();run(async()=>{const {error}=await supabase!.rpc('add_exclusion',{event_id:event.id,giver:exFrom,recipient:exTo});if(error)throw error;setNotice('Esclusione aggiunta.')})}}><h3>Chi non può regalare a chi?</h3><select required aria-label="Chi regala" value={exFrom} onChange={e=>setExFrom(e.target.value)}><option value="">Chi regala</option>{members.map(m=><option key={m.user_id} value={m.user_id}>{m.name}</option>)}</select><select required aria-label="Destinatario escluso" value={exTo} onChange={e=>setExTo(e.target.value)}><option value="">Destinatario escluso</option>{members.map(m=><option key={m.user_id} value={m.user_id}>{m.name}</option>)}</select><button className="secondary">Aggiungi esclusione</button><button type="button" className="text-button" onClick={()=>manage('clear_exclusions')}>Azzera esclusioni</button><p>Per un’esclusione reciproca aggiungi anche la direzione inversa.</p></form>}</section><aside className="reveal-card"><div className="eyebrow">IL TUO PICCOLO SEGRETO</div>{event.status==='drawn'?<><h2>{revealed?'Quest’anno regali a…':'C’è un nome che ti aspetta.'}</h2><button className={`reveal-button ${opening?'unwrapping':''}`} disabled={busy||revealed} onClick={reveal} aria-label="Rivela il mio destinatario">{revealed?<motion.div initial={{scale:reduced?1:.5,opacity:0}} animate={{scale:1,opacity:1}} className="recipient"><span>{recipient?.photo_url?<img src={recipient.photo_url} alt={recipient.name}/>:recipient?.avatar}</span><h2>{recipient?.name}</h2></motion.div>:<Present/>}</button>{revealed?<><p>{recipient?.wishes||'Il regalo perfetto comincia conoscendosi.'}</p><b>Budget: €{event.budget}</b><small>Il nome resta lo stesso ogni volta che torni.</small></>:<p>Tocca il pacco. La sorpresa è solo tua.</p>}</>:<><h2>La magia ha bisogno di tutti.</h2><Present/><p>Quando il gruppo è al completo, l’organizzatore può dare il via all’estrazione.</p>{organizer&&<button disabled={busy||members.length<3} className="primary" onClick={()=>setModal('draw')}>È il momento! <Sparkles size={17}/></button>}<small>Servono almeno 3 partecipanti.</small></>}</aside></div></motion.main>}</AnimatePresence>
- <footer><a className="brand" href="/">✳ sottolalbero</a><span>Un piccolo segreto. Un bel Natale.</span><button onClick={()=>setModal('privacy')}>Privacy e informazioni</button><span>Fatto con cura, da condividere.</span></footer>
- {notice&&<div className="notice" role="status">{notice}<button aria-label="Chiudi messaggio" onClick={()=>setNotice('')}><X size={16}/></button></div>}
- {modal&&<div className="modal-backdrop" onClick={()=>setModal('')}><section role="dialog" aria-modal="true" aria-label={modal==='create'?'Organizza un Secret Santa':'Sottolalbero'} className="modal" onClick={e=>e.stopPropagation()}><button className="modal-close" autoFocus aria-label="Chiudi" onClick={()=>setModal('')}><X/></button><div className="eyebrow">SOTTOLALBERO</div>{modal==='create'?<><h2>Cominciamo da <em>voi.</em></h2><p>Un gruppo, una data, qualcosa di bello da aspettare.</p><form onSubmit={create}><label>Nome del gruppo<input name="name" required maxLength={100} placeholder="Natale con i soliti"/></label><label>Il tuo nome<input name="organizer" required maxLength={60} placeholder="Come ti chiamano gli amici?"/></label><div className="form-row"><label>Data dello scambio<input name="date" type="date" required min={new Date().toISOString().slice(0,10)}/></label><label>Budget (€)<input name="budget" type="number" min="1" max="10000" defaultValue="25" required/></label></div><label>Dove? <small>facoltativo</small><input name="location" maxLength={200} placeholder="A casa, in ufficio, ovunque sia Natale"/></label><label>Un messaggio per il gruppo<textarea name="description" maxLength={1000} placeholder="Stesse persone, nuove sorprese."/></label><label>Le vostre regole<textarea name="rules" maxLength={2000} placeholder="Un pensiero scelto con cura…"/></label><button className="primary" disabled={busy}>Crea il gruppo <ArrowRight size={17}/></button>{!uid&&<p className="form-help">Per creare un gruppo serve l’accesso tramite email. <button type="button" onClick={()=>setModal('login')}>Accedi</button></p>}</form></>:modal==='login'?<><h2>Bentornato <em>a casa.</em></h2><p>Nessuna password da ricordare. Ti mandiamo un link personale per accedere, anche da un altro dispositivo.</p><form onSubmit={login}><label>La tua email<input type="email" required value={email} onChange={e=>setEmail(e.target.value)} placeholder="tu@esempio.it"/></label><button className="primary" disabled={busy}>Invia il link di accesso <Mail size={17}/></button></form>{!configured&&<p className="form-help">Supabase non è ancora configurato. La demo è disponibile dalla homepage.</p>}</>:modal==='join'?<><h2>C’è posto anche <em>per te.</em></h2><form onSubmit={join}><label>Codice d’invito<input value={code} onChange={e=>setCode(e.target.value)} required maxLength={32} placeholder="Il codice ricevuto dagli amici"/></label><label>Nome o soprannome<input name="name" required maxLength={60}/></label><label>Il tuo avatar<select name="avatar">{['🎄','🦊','⭐','🧣','🍊','🎁','☃️','🦌'].map(x=><option key={x}>{x}</option>)}</select></label><button disabled={busy} className="primary">Entra nel gruppo <ArrowRight size={17}/></button></form></>:modal==='draw'?<><h2>Pronti per <em>la magia?</em></h2><p>L’estrazione chiude le iscrizioni. Tutti ricevono un solo nome, rispettando le esclusioni. Non si può ripetere per sbaglio.</p><button className="primary" disabled={busy} onClick={async()=>{await draw();setModal('')}}>Conferma l’estrazione <Sparkles size={17}/></button></>:modal==='photo'?<Photo onSave={async(blob,preview)=>{if(isDemo){setMembers(members.map(m=>m.name==='Tu'?{...m,photo_url:preview}:m));setModal('');return}const path=`${event.id}/${uid}.jpg`;const {error:uploadError}=await supabase!.storage.from('avatars').upload(path,blob,{contentType:'image/jpeg',upsert:true});if(uploadError)throw uploadError;const {error}=await supabase!.rpc('set_photo',{event_id:event.id});if(error)throw error;setModal('');setNotice('Foto salvata. La compagnia si aggiornerà tra pochi secondi.')}}/>:modal==='settings'?<><h2>Il vostro <em>Natale.</em></h2><form onSubmit={e=>{e.preventDefault();const f=new FormData(e.currentTarget);const payload=Object.fromEntries(f.entries());run(async()=>{if(isDemo)throw Error('Impostazioni disponibili per i gruppi reali.');const {error}=await supabase!.rpc('manage_event',{event_id:event.id,operation:'edit',payload});if(error)throw error;setEvent({...event,...payload,budget:Number(payload.budget)} as Event);setModal('')})}}><label>Nome del gruppo<input name="name" defaultValue={event.name} required maxLength={100}/></label><label>Data dello scambio<input type="date" name="exchange_date" defaultValue={event.exchange_date} required/></label><label>Budget (€)<input name="budget" type="number" min="1" max="10000" defaultValue={event.budget} required/></label><label>Luogo<input name="location" defaultValue={event.location} maxLength={200}/></label><label>Descrizione<textarea name="description" defaultValue={event.description} maxLength={1000}/></label><label>Regole<textarea name="rules" defaultValue={event.rules} maxLength={2000}/></label><button disabled={busy} className="primary">Salva modifiche</button></form>{event.status!=='drawn'&&<button className="text-button" onClick={()=>manage(event.status==='open'?'close':'reopen')}>{event.status==='open'?'Chiudi le iscrizioni':'Riapri le iscrizioni'}</button>}{event.status==='drawn'&&<button className="text-button danger" onClick={()=>setModal('reset')}>Annulla l’estrazione e riapri le iscrizioni</button>}<button className="text-button danger" onClick={()=>setModal('delete')}>Elimina definitivamente il gruppo</button></>:modal==='reset'||modal==='delete'?<><h2>{modal==='reset'?'Ricominciare?':'Salutare il gruppo?'}</h2><p>{modal==='reset'?'Gli abbinamenti precedenti saranno cancellati e il codice invito cambierà. Prima di confermare, avvisa tutti i partecipanti tramite WhatsApp: potrebbero aver già acquistato un regalo.':'Tutti i partecipanti, desideri, esclusioni e abbinamenti di questo gruppo saranno eliminati. Questa azione è definitiva.'}</p><button disabled={busy} className="primary" onClick={()=>manage(modal==='reset'?'reset':'delete',{confirmation:'RESET'})}>Conferma {modal==='reset'?'annullamento':'eliminazione'}</button><button className="text-button" onClick={()=>setModal('settings')}>Torna indietro</button></>:modal==='groups'?<><h2>I tuoi <em>Natali.</em></h2>{mine.length?mine.map(g=><button className="group-link" key={g.id} onClick={()=>{setEvent(g);setMembers([]);setRevealed(false);setScreen('group');setModal('')}}>{g.name}<ArrowRight size={17}/></button>):<p>Non hai ancora gruppi. Il primo potrebbe essere bellissimo.</p>}<button className="primary" onClick={()=>setModal('create')}>Crea un gruppo <Plus size={17}/></button><button className="text-button" onClick={()=>supabase?.auth.signOut().then(()=>{setUid('');setModal('')})}>Esci</button></>:<><h2>Le sorprese restano <em>private.</em></h2><p>Conserviamo email di accesso, nome, avatar scelto, dati dell’evento e desideri per consentire lo scambio. I gruppi non sono pubblici. Solo chi ti è assegnato può leggere i tuoi desideri; l’organizzatore vede lo stato di apertura, non gli abbinamenti.</p><p>L’autenticazione e il database sono gestiti da Supabase. La demo usa solo dati fittizi e non salva informazioni sul server.</p><p>Prima del lancio pubblico occorre indicare titolare, contatto privacy, tempi di conservazione, basi giuridiche e accordi con i fornitori. Nessun tracciamento pubblicitario è implementato.</p><p>Questa versione non è ancora aperta al pubblico: gestione cancellazioni e informativa definitiva devono essere completate prima della pubblicazione.</p></>}</section></div>}
- </>;
+"use client";
+import { useState, useEffect, useRef, FormEvent } from "react";
+import {
+  Gift,
+  ArrowUpRight,
+  ArrowRight,
+  Plus,
+  X,
+  Copy,
+  Check,
+  Sparkles,
+  CalendarDays,
+  MapPin,
+  Users,
+  ChevronLeft,
+  Mail,
+  Share2,
+} from "lucide-react";
+import { motion, AnimatePresence, useReducedMotion } from "motion/react";
+import Photo from "./photo";
+import { Brand, Landing } from "./scene";
+import { GiftReveal, unwrapDuration, type Recipient } from "./gift-reveal";
+import { Ornament, OrnamentPicker } from "./ornaments";
+import { supabase, configured } from "@/lib/supabase";
+type Event = {
+  id: string;
+  name: string;
+  exchange_date: string;
+  budget: number;
+  location: string;
+  description: string;
+  rules: string;
+  invite_code: string;
+  organizer_id: string;
+  status: string;
+};
+type Member = {
+  user_id: string;
+  name: string;
+  avatar: string;
+  viewed: boolean;
+  photo_path?: string;
+  photo_url?: string;
+};
+const demo: Event = {
+  id: "demo",
+  name: "Natale con i soliti",
+  exchange_date: "2026-12-24",
+  budget: 25,
+  location: "A casa di Giulia",
+  description: "Stesse persone, nuove sorprese. Ci vediamo sotto l’albero!",
+  rules: "Un pensiero scelto con cura. Niente buoni regalo!",
+  invite_code: "DEMO",
+  organizer_id: "demo",
+  status: "open",
+};
+const demoMembers: Member[] = [
+  "Giulia",
+  "Lorenzo",
+  "Sofia",
+  "Matteo",
+  "Alice",
+  "Tu",
+].map((name, i) => ({
+  user_id: String(i),
+  name,
+  avatar: ["🎄", "🦊", "⭐", "🧣", "🍊", "🎁"][i],
+  viewed: false,
+}));
+type FormDraft = Record<string, string>;
+type Intent = "create" | "join" | "";
+const draftKey = "sottolalbero:form";
+const invitePattern = /^[A-Z0-9]{1,32}$/;
+
+function normalizeInvite(input: string) {
+  return input.trim().toUpperCase();
+}
+
+function readDraft(intent: Intent, invite: string) {
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(draftKey) || "null");
+    if (
+      saved?.intent === intent &&
+      (intent !== "join" || saved.invite === invite)
+    ) {
+      return saved.values as FormDraft;
+    }
+  } catch {}
+  return {};
+}
+
+export default function Home() {
+  const [opening, setOpening] = useState(false);
+  const [screen, setScreen] = useState("home");
+  const [modal, setModal] = useState("");
+  const [event, setEvent] = useState<Event>(demo);
+  const [members, setMembers] = useState<Member[]>(demoMembers);
+  const [email, setEmail] = useState("");
+  const [uid, setUid] = useState("");
+  const [authReady, setAuthReady] = useState(!configured);
+  const [notice, setNotice] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [code, setCode] = useState("");
+  const [avatar, setAvatar] = useState("🎄");
+  const [draft, setDraft] = useState<FormDraft>({});
+  const [intent, setIntent] = useState<Intent>("");
+  const [loginSent, setLoginSent] = useState(false);
+  const [result, setResult] = useState<{
+    scope: string;
+    data: Recipient;
+  } | null>(null);
+  const [seen, setSeen] = useState(false);
+  const [wishes, setWishes] = useState("");
+  const [wishesLoaded, setWishesLoaded] = useState(true);
+  const wishesEdited = useRef(false);
+  const [mine, setMine] = useState<Event[]>([]);
+  const [groupsLoading, setGroupsLoading] = useState(false);
+  const [copied, setCopied] = useState(false);
+  const [inviteLink, setInviteLink] = useState("");
+  const [exFrom, setExFrom] = useState("");
+  const [exTo, setExTo] = useState("");
+  const reduced = useReducedMotion();
+  const isDemo = event.id === "demo";
+  const organizer = isDemo || uid === event.organizer_id;
+  const resultScope = `${isDemo ? "demo" : uid}:${event.id}:${event.invite_code}`;
+  const recipient =
+    event.status === "drawn" && result?.scope === resultScope
+      ? result.data
+      : null;
+  const activeScope = useRef(resultScope);
+  const operation = useRef({ pending: false, revision: 0 });
+  const signedPhotos = useRef(
+    new Map<string, { url: string; expires: number }>(),
+  );
+
+  useEffect(() => {
+    activeScope.current = resultScope;
+    try {
+      setSeen(
+        !isDemo &&
+          sessionStorage.getItem(`sottolalbero:opened:${resultScope}`) === "1",
+      );
+    } catch {
+      setSeen(false);
+    }
+  }, [isDemo, resultScope]);
+
+  useEffect(() => {
+    const params = new URLSearchParams(location.search);
+    const invite = normalizeInvite(params.get("invito") || "");
+    const requested = invitePattern.test(invite)
+      ? "join"
+      : params.get("azione") === "organizza"
+        ? "create"
+        : "";
+    if (requested) {
+      const restored = readDraft(requested, invite);
+      setCode(requested === "join" ? invite : "");
+      setDraft(restored);
+      setAvatar(restored.avatar || "🎄");
+      setModal(requested);
+    }
+    if (!supabase) return;
+    const { data } = supabase.auth.onAuthStateChange((kind, session) => {
+      setUid(session?.user.id || "");
+      setAuthReady(true);
+      if (kind === "SIGNED_OUT") {
+        signedPhotos.current.clear();
+        setMine([]);
+        setMembers([]);
+        setResult(null);
+        setWishes("");
+        setScreen("home");
+        setModal("");
+      }
+    });
+    return () => data.subscription.unsubscribe();
+  }, []);
+
+  useEffect(() => {
+    if (modal !== "groups" || !uid || !supabase) return;
+    const client = supabase;
+    const cancel = new AbortController();
+    setGroupsLoading(true);
+    void client
+      .from("events")
+      .select("*")
+      .order("created_at", { ascending: false })
+      .abortSignal(cancel.signal)
+      .then(({ data, error }) => {
+        if (cancel.signal.aborted) return;
+        setGroupsLoading(false);
+        if (error)
+          setNotice(
+            "Non riesco a caricare i tuoi gruppi. Chiudi e riapri l’elenco per riprovare.",
+          );
+        else setMine(data || []);
+      });
+    return () => cancel.abort();
+  }, [modal, uid]);
+
+  useEffect(() => {
+    if (screen !== "group" || isDemo || !supabase || !uid) return;
+    const client = supabase;
+    const cancel = new AbortController();
+    void client
+      .rpc("get_my_wishes", { event_id: event.id })
+      .abortSignal(cancel.signal)
+      .then(({ data, error }) => {
+        if (cancel.signal.aborted) return;
+        if (!error && !wishesEdited.current) setWishes(data ?? "");
+        setWishesLoaded(!error);
+      });
+    let refreshing = false;
+    async function refresh() {
+      if (refreshing || operation.current.pending || document.hidden) return;
+      refreshing = true;
+      const current = operation.current.revision;
+      const stillCurrent = () =>
+        !cancel.signal.aborted &&
+        current === operation.current.revision &&
+        !operation.current.pending;
+      try {
+        const [group, people] = await Promise.all([
+          client
+            .from("events")
+            .select("*")
+            .eq("id", event.id)
+            .abortSignal(cancel.signal)
+            .maybeSingle(),
+          client
+            .rpc("group_members", { event_id: event.id })
+            .abortSignal(cancel.signal),
+        ]);
+        if (!stillCurrent()) return;
+        if (!group.error && !group.data) {
+          setScreen("home");
+          setMembers([]);
+          setResult(null);
+          setNotice("Questo gruppo non è più disponibile per il tuo account.");
+          return;
+        }
+        if (group.data) setEvent(group.data);
+        if (!people.data) return;
+        const entries = people.data as Member[];
+        const missing = entries.flatMap(({ photo_path }) => {
+          if (
+            !photo_path ||
+            (signedPhotos.current.get(photo_path)?.expires ?? 0) > Date.now()
+          )
+            return [];
+          return [photo_path];
+        });
+        if (missing.length) {
+          const { data } = await client.storage
+            .from("avatars")
+            .createSignedUrls(missing, 600);
+          if (!stillCurrent()) return;
+          data?.forEach(({ path, signedUrl }) => {
+            if (path && signedUrl)
+              signedPhotos.current.set(path, {
+                url: signedUrl,
+                expires: Date.now() + 510000,
+              });
+          });
+        }
+        if (stillCurrent())
+          setMembers(
+            entries.map((member) => ({
+              ...member,
+              photo_url: member.photo_path
+                ? signedPhotos.current.get(member.photo_path)?.url
+                : undefined,
+            })),
+          );
+      } finally {
+        refreshing = false;
+      }
+    }
+    void refresh();
+    const timer = window.setInterval(() => void refresh(), 5000);
+    document.addEventListener("visibilitychange", refresh);
+    return () => {
+      cancel.abort();
+      clearInterval(timer);
+      document.removeEventListener("visibilitychange", refresh);
+    };
+  }, [screen, event.id, isDemo, uid]);
+
+  function showLogin(next: Intent = "") {
+    setIntent(next);
+    setLoginSent(false);
+    setModal("login");
+  }
+
+  function message(error: unknown) {
+    const detail =
+      error instanceof Error
+        ? error.message
+        : typeof error === "object" && error && "message" in error
+          ? String(error.message)
+          : "";
+    if (/invalid path|failed to fetch|network/i.test(detail)) {
+      setNotice(
+        "Il servizio non è raggiungibile. Controlla la connessione e riprova tra poco.",
+      );
+    } else if (
+      /rate limit|over_email_send_rate_limit|Troppe richieste/i.test(detail)
+    ) {
+      setNotice(
+        "Hai fatto troppe richieste. Aspetta qualche minuto prima di riprovare.",
+      );
+    } else {
+      setNotice(detail || "Operazione non riuscita. Riprova.");
+    }
+  }
+
+  async function run(fn: () => Promise<void>) {
+    if (operation.current.pending) return;
+    operation.current.pending = true;
+    operation.current.revision += 1;
+    setBusy(true);
+    setNotice("");
+    try {
+      await fn();
+    } catch (error) {
+      message(error);
+    } finally {
+      operation.current.pending = false;
+      setBusy(false);
+    }
+  }
+
+  function requireBackend(next: Intent, values: FormDraft) {
+    if (!supabase)
+      throw Error(
+        "I gruppi reali richiedono la configurazione Supabase. Puoi esplorare la demo.",
+      );
+    if (uid) return true;
+    setDraft(values);
+    try {
+      sessionStorage.setItem(
+        draftKey,
+        JSON.stringify({ intent: next, invite: normalizeInvite(code), values }),
+      );
+    } catch {}
+    showLogin(next);
+    return false;
+  }
+
+  async function login(e: FormEvent) {
+    e.preventDefault();
+    await run(async () => {
+      if (!supabase)
+        throw Error("Accesso non disponibile: configura Supabase.");
+      const target = new URL("/", location.origin);
+      const invite = normalizeInvite(code);
+      if (intent === "join" && invitePattern.test(invite))
+        target.searchParams.set("invito", invite);
+      if (intent === "create") target.searchParams.set("azione", "organizza");
+      const { error } = await supabase.auth.signInWithOtp({
+        email: email.trim(),
+        options: { emailRedirectTo: target.href },
+      });
+      if (error) throw error;
+      setLoginSent(true);
+    });
+  }
+
+  function openGroup(group: Event) {
+    activeScope.current = `${group.id === "demo" ? "demo" : uid}:${group.id}:${group.invite_code}`;
+    setEvent(group);
+    setMembers(group.id === "demo" ? demoMembers : []);
+    if (screen !== "group" || event.id !== group.id || group.id === "demo") {
+      wishesEdited.current = false;
+      setWishes("");
+      setWishesLoaded(group.id === "demo");
+    }
+    setResult(null);
+    try {
+      setSeen(
+        group.id !== "demo" &&
+          sessionStorage.getItem(
+            `sottolalbero:opened:${activeScope.current}`,
+          ) === "1",
+      );
+    } catch {
+      setSeen(false);
+    }
+    setExFrom("");
+    setExTo("");
+    setCopied(false);
+    setModal("");
+    setScreen("group");
+  }
+
+  function finishEnrollment(group: Event) {
+    try {
+      sessionStorage.removeItem(draftKey);
+    } catch {}
+    const current = new URL(location.href);
+    current.searchParams.delete("invito");
+    current.searchParams.delete("azione");
+    history.replaceState(null, "", current);
+    setDraft({});
+    setCode("");
+    openGroup(group);
+  }
+
+  async function create(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const values = Object.fromEntries(
+      new FormData(e.currentTarget),
+    ) as FormDraft;
+    await run(async () => {
+      if (!requireBackend("create", values)) return;
+      const { data, error } = await supabase!.rpc("create_event", {
+        event_name: values.name,
+        member_name: values.organizer,
+        event_date: values.date,
+        event_budget: Number(values.budget),
+        event_location: values.location,
+        event_description: values.description,
+        event_rules: values.rules,
+      });
+      if (error) throw error;
+      if (!data?.id) throw Error("Non è stato possibile creare il gruppo.");
+      finishEnrollment(data);
+      setNotice("Il gruppo è pronto. Puoi invitare i partecipanti.");
+    });
+  }
+
+  async function join(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    const values = Object.fromEntries(
+      new FormData(e.currentTarget),
+    ) as FormDraft;
+    await run(async () => {
+      const invite = normalizeInvite(code);
+      if (!invitePattern.test(invite))
+        throw Error("Controlla il codice d’invito.");
+      if (!requireBackend("join", values)) return;
+      const { data, error } = await supabase!.rpc("join_event", {
+        code: invite,
+        member_name: values.name,
+        member_avatar: avatar,
+      });
+      if (error) throw error;
+      if (!data?.id)
+        throw Error("Invito non disponibile. Controlla il codice.");
+      finishEnrollment(data);
+      setNotice(
+        "Ora fai parte del gruppo. Puoi aggiungere una foto o scrivere i tuoi desideri.",
+      );
+    });
+  }
+
+  async function draw() {
+    await run(async () => {
+      if (!isDemo) {
+        const { error } = await supabase!.rpc("draw_event", {
+          event_id: event.id,
+        });
+        if (error) throw error;
+      }
+      setEvent({ ...event, status: "drawn" });
+      setModal("");
+      setNotice(
+        "Estrazione completata. Ogni partecipante può aprire il suo regalo.",
+      );
+    });
+  }
+
+  async function reveal(animate: boolean) {
+    await run(async () => {
+      const data = isDemo
+        ? {
+            name: "Giulia",
+            avatar: "🎄",
+            wishes:
+              "Un buon romanzo, tè alla cannella e qualcosa fatto a mano. Adoro il verde bosco.",
+          }
+        : await getRecipient(event.id);
+      if (activeScope.current !== resultScope) return;
+      if (animate && !reduced) {
+        setOpening(true);
+        await new Promise((resolve) =>
+          window.setTimeout(resolve, unwrapDuration),
+        );
+        setOpening(false);
+      }
+      if (activeScope.current !== resultScope) return;
+      setResult({ scope: resultScope, data });
+      setSeen(true);
+      if (isDemo)
+        setMembers((items) =>
+          items.map((member) =>
+            member.name === "Tu" ? { ...member, viewed: true } : member,
+          ),
+        );
+      if (!isDemo) {
+        try {
+          sessionStorage.setItem(`sottolalbero:opened:${resultScope}`, "1");
+        } catch {}
+      }
+    });
+  }
+
+  async function getRecipient(eventId: string): Promise<Recipient> {
+    const { data, error } = await supabase!.rpc("my_recipient", {
+      event_id: eventId,
+    });
+    if (error) throw error;
+    if (!data) throw Error("Il destinatario non è ancora disponibile.");
+    if (data.photo_path) {
+      const { data: url } = await supabase!.storage
+        .from("avatars")
+        .createSignedUrl(data.photo_path, 600);
+      data.photo_url = url?.signedUrl;
+    }
+    return data;
+  }
+
+  function share() {
+    if (isDemo) return setNotice("La demo usa solo dati fittizi.");
+    const url = new URL("/", location.origin);
+    url.searchParams.set("invito", event.invite_code);
+    setInviteLink(url.href);
+    setCopied(false);
+    setModal("share");
+  }
+
+  async function copyInvite() {
+    try {
+      await navigator.clipboard.writeText(inviteLink);
+      setCopied(true);
+    } catch {
+      const field = document.querySelector<HTMLInputElement>("#invite-link");
+      field?.select();
+      setNotice("Copia il link dal campo selezionato.");
+    }
+  }
+
+  async function nativeShare() {
+    try {
+      await navigator.share({
+        title: event.name,
+        text: "Ti aspettiamo sotto l’albero!",
+        url: inviteLink,
+      });
+    } catch (error) {
+      if (!(error instanceof Error && error.name === "AbortError"))
+        setNotice("Puoi ancora copiare il link o aprirlo in WhatsApp.");
+    }
+  }
+
+  async function manage(
+    operation: string,
+    payload: Record<string, unknown> = {},
+  ) {
+    await run(async () => {
+      if (isDemo) {
+        setNotice("Questa azione è disponibile nei gruppi reali.");
+        return;
+      }
+      const { error } = await supabase!.rpc("manage_event", {
+        event_id: event.id,
+        operation,
+        payload,
+      });
+      if (error) throw error;
+      if (operation === "delete") {
+        setMine((items) => items.filter((item) => item.id !== event.id));
+        setScreen("home");
+        setMembers([]);
+        setResult(null);
+        setModal("");
+        setNotice("Gruppo eliminato.");
+      } else if (operation === "remove") {
+        setMembers((items) =>
+          items.filter((item) => item.user_id !== payload.user_id),
+        );
+      } else if (["reset", "close", "reopen"].includes(operation)) {
+        const { data } = await supabase!
+          .from("events")
+          .select("*")
+          .eq("id", event.id)
+          .single();
+        if (data) setEvent(data);
+        if (operation === "reset") setResult(null);
+        setModal("");
+        setNotice(
+          operation === "reset"
+            ? "Estrazione annullata. Avvisa il gruppo e condividi il nuovo invito."
+            : "Stato delle iscrizioni aggiornato.",
+        );
+      } else setNotice("Modifiche salvate.");
+    });
+  }
+
+  useEffect(() => {
+    if (!modal) return;
+    const previous = document.activeElement as HTMLElement;
+    const previousOverflow = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    document
+      .querySelector<HTMLButtonElement>(".modal-close")
+      ?.focus({ preventScroll: true });
+    const handler = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setModal("");
+      if (e.key === "Tab") {
+        const nodes = Array.from(
+          document.querySelectorAll<HTMLElement>(
+            ".modal button:not(:disabled),.modal input,.modal textarea,.modal select,.modal a[href]",
+          ),
+        );
+        const first = nodes[0],
+          last = nodes.at(-1);
+        if (e.shiftKey && document.activeElement === first) {
+          e.preventDefault();
+          last?.focus();
+        } else if (!e.shiftKey && document.activeElement === last) {
+          e.preventDefault();
+          first?.focus();
+        }
+      }
+    };
+    document.addEventListener("keydown", handler);
+    return () => {
+      document.removeEventListener("keydown", handler);
+      document.body.style.overflow = previousOverflow;
+      if (previous?.isConnected) previous.focus({ preventScroll: true });
+    };
+  }, [modal]);
+  useEffect(() => {
+    window.scrollTo({ top: 0, behavior: "instant" });
+  }, [screen]);
+
+  const days = Math.max(
+    0,
+    Math.ceil(
+      (new Date(event.exchange_date + "T00:00:00").getTime() - Date.now()) /
+        86400000,
+    ),
+  );
+  return (
+    <>
+      <header
+        className={
+          screen === "home" ? "site-header site-header--night" : "site-header"
+        }
+      >
+        <Brand />
+        <nav aria-label="Navigazione principale">
+          {screen === "home" && <a href="#come-funziona">Come funziona</a>}
+          <button onClick={() => (uid ? setModal("groups") : showLogin())}>
+            {uid ? "I miei gruppi" : "Accedi"} <ArrowUpRight size={15} />
+          </button>
+        </nav>
+      </header>
+      <AnimatePresence mode="wait">
+        {screen === "home" ? (
+          <motion.main key="home" initial={false} animate={{ opacity: 1 }}>
+            <Landing
+              create={() => setModal("create")}
+              join={() => setModal("join")}
+              demo={() => openGroup(demo)}
+            />
+          </motion.main>
+        ) : (
+          <motion.main
+            key="group"
+            className="group-page"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+          >
+            <button className="text-button" onClick={() => setScreen("home")}>
+              <ChevronLeft size={16} /> Torna all’inizio
+            </button>
+            {isDemo && (
+              <div className="demo-banner">
+                Gruppo dimostrativo · Dati fittizi, nessun invito reale{" "}
+                <button onClick={() => setModal("create")}>
+                  Crea il tuo <ArrowUpRight size={14} />
+                </button>
+              </div>
+            )}
+            <section className="group-hero">
+              <div>
+                <div className="eyebrow">
+                  {days === 0
+                    ? "È IL MOMENTO DI SCAMBIARE I REGALI"
+                    : event.status === "drawn"
+                      ? "IL SEGRETO È PRONTO"
+                      : event.status === "closed"
+                        ? "ISCRIZIONI CHIUSE"
+                        : "ISCRIZIONI APERTE"}
+                </div>
+                <h1>{event.name}</h1>
+                <p>{event.description}</p>
+                <div className="event-meta">
+                  <span>
+                    <CalendarDays size={17} />
+                    {new Date(
+                      event.exchange_date + "T12:00:00",
+                    ).toLocaleDateString("it-IT", {
+                      day: "numeric",
+                      month: "long",
+                    })}
+                  </span>
+                  <span>
+                    <Gift size={17} />€{event.budget} a pensiero
+                  </span>
+                  {event.location && (
+                    <span>
+                      <MapPin size={17} />
+                      {event.location}
+                    </span>
+                  )}
+                </div>
+              </div>
+              <div className="countdown">
+                <strong>{days}</strong>
+                <span>GIORNI ALLA MERAVIGLIA</span>
+              </div>
+            </section>
+            {organizer && !isDemo && (
+              <div className="organizer-actions">
+                <button
+                  className="text-button"
+                  onClick={() => setModal("settings")}
+                >
+                  Impostazioni del gruppo <ArrowUpRight size={15} />
+                </button>
+                <button
+                  className="text-button"
+                  onClick={() => {
+                    const text = encodeURIComponent(
+                      `Promemoria: ${event.name}, ${event.exchange_date}. Budget €${event.budget}. Ti aspettiamo!`,
+                    );
+                    window.open(
+                      `https://wa.me/?text=${text}`,
+                      "_blank",
+                      "noopener,noreferrer",
+                    );
+                  }}
+                >
+                  Promemoria WhatsApp <Share2 size={15} />
+                </button>
+              </div>
+            )}
+            <div className="group-columns">
+              <section>
+                <div className="section-heading">
+                  <h2>
+                    La bella compagnia <small>{members.length}</small>
+                  </h2>
+                  <button className="text-button" onClick={() => share()}>
+                    {copied ? <Check size={16} /> : <Share2 size={16} />} Invita
+                  </button>
+                </div>
+                <div className="members">
+                  {members.map((m) => (
+                    <div className="member" key={m.user_id}>
+                      <Ornament
+                        value={m.avatar}
+                        photo={m.photo_url}
+                        name={m.name}
+                      />
+                      <b>{m.name}</b>
+                      {organizer && event.status === "drawn" && (
+                        <small>
+                          {m.viewed ? "Sorpresa aperta" : "In attesa"}
+                        </small>
+                      )}
+                      {organizer &&
+                        !isDemo &&
+                        event.status === "open" &&
+                        m.user_id !== uid && (
+                          <button
+                            className="remove-member"
+                            aria-label={`Rimuovi ${m.name}`}
+                            onClick={() => {
+                              if (
+                                window.confirm(
+                                  `Rimuovere ${m.name} dal gruppo?`,
+                                )
+                              )
+                                manage("remove", { user_id: m.user_id });
+                            }}
+                          >
+                            <X size={12} />
+                          </button>
+                        )}
+                    </div>
+                  ))}
+                </div>
+                <section className="rules">
+                  <h3>Le regole del gruppo</h3>
+                  <p>
+                    {event.rules ||
+                      "Rispettiamo il budget e scegliamo con il cuore."}
+                  </p>
+                </section>
+                <form
+                  className="wish-form"
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    run(async () => {
+                      if (!isDemo) {
+                        const { error } = await supabase!.rpc("save_wishes", {
+                          event_id: event.id,
+                          content: wishes,
+                        });
+                        if (error) throw error;
+                      }
+                      setNotice(
+                        "Lista dei desideri salvata" +
+                          (isDemo ? " nella demo." : "."),
+                      );
+                    });
+                  }}
+                >
+                  <button
+                    type="button"
+                    className="text-button"
+                    onClick={() => setModal("photo")}
+                  >
+                    Scegli o scatta la tua foto <Plus size={14} />
+                  </button>
+                  <h3>La tua letterina</h3>
+                  <p>La leggerà soltanto chi ti farà il regalo.</p>
+                  <textarea
+                    aria-label="I tuoi desideri"
+                    value={wishes}
+                    onChange={(e) => {
+                      wishesEdited.current = true;
+                      setWishes(e.target.value);
+                    }}
+                    maxLength={3000}
+                    placeholder="Idee regalo, hobby, colori, taglie… e cosa evitare."
+                  />
+                  <button
+                    className="secondary"
+                    disabled={busy || (!wishesLoaded && !wishesEdited.current)}
+                  >
+                    Salva i desideri <Check size={16} />
+                  </button>
+                </form>
+                {organizer && !isDemo && event.status === "open" && (
+                  <form
+                    className="rules"
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      run(async () => {
+                        const { error } = await supabase!.rpc("add_exclusion", {
+                          event_id: event.id,
+                          giver: exFrom,
+                          recipient: exTo,
+                        });
+                        if (error) throw error;
+                        setNotice("Esclusione aggiunta.");
+                      });
+                    }}
+                  >
+                    <h3>Chi non può regalare a chi?</h3>
+                    <select
+                      required
+                      aria-label="Chi regala"
+                      value={exFrom}
+                      onChange={(e) => setExFrom(e.target.value)}
+                    >
+                      <option value="">Chi regala</option>
+                      {members.map((m) => (
+                        <option key={m.user_id} value={m.user_id}>
+                          {m.name}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      required
+                      aria-label="Destinatario escluso"
+                      value={exTo}
+                      onChange={(e) => setExTo(e.target.value)}
+                    >
+                      <option value="">Destinatario escluso</option>
+                      {members.map((m) => (
+                        <option key={m.user_id} value={m.user_id}>
+                          {m.name}
+                        </option>
+                      ))}
+                    </select>
+                    <button className="secondary">Aggiungi esclusione</button>
+                    <button
+                      type="button"
+                      className="text-button"
+                      onClick={() => manage("clear_exclusions")}
+                    >
+                      Azzera esclusioni
+                    </button>
+                    <p>
+                      Per un’esclusione reciproca aggiungi anche la direzione
+                      inversa.
+                    </p>
+                  </form>
+                )}
+              </section>
+              <GiftReveal
+                drawn={event.status === "drawn"}
+                busy={busy}
+                opening={opening}
+                recipient={recipient}
+                seen={
+                  seen ||
+                  members.some(
+                    (member) => member.user_id === uid && member.viewed,
+                  )
+                }
+                budget={event.budget}
+                organizer={organizer}
+                memberCount={members.length}
+                onDraw={() => setModal("draw")}
+                onReveal={reveal}
+              />
+            </div>
+          </motion.main>
+        )}
+      </AnimatePresence>
+      <footer>
+        <Brand />
+        <button onClick={() => setModal("privacy")}>
+          Privacy e informazioni
+        </button>
+      </footer>
+      {notice && (
+        <div className="notice" role="status">
+          {notice}
+          <button aria-label="Chiudi messaggio" onClick={() => setNotice("")}>
+            <X size={16} />
+          </button>
+        </div>
+      )}
+      {modal && (
+        <div className="modal-backdrop" onClick={() => setModal("")}>
+          <section
+            role="dialog"
+            aria-modal="true"
+            aria-label={
+              modal === "create" ? "Organizza un Secret Santa" : "Sottolalbero"
+            }
+            className="modal"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <button
+              className="modal-close"
+              aria-label="Chiudi"
+              onClick={() => setModal("")}
+            >
+              <X />
+            </button>
+            <div className="eyebrow">SOTTOLALBERO</div>
+            {modal === "create" ? (
+              <>
+                <h2>
+                  Cominciamo da <em>voi.</em>
+                </h2>
+                <p>Un gruppo, una data, qualcosa di bello da aspettare.</p>
+                <form onSubmit={create}>
+                  <label>
+                    Nome del gruppo
+                    <input
+                      name="name"
+                      defaultValue={draft.name}
+                      required
+                      maxLength={100}
+                      placeholder="Natale con i soliti"
+                    />
+                  </label>
+                  <label>
+                    Il tuo nome
+                    <input
+                      name="organizer"
+                      autoComplete="nickname"
+                      defaultValue={draft.organizer}
+                      required
+                      maxLength={60}
+                      placeholder="Come ti chiamano gli amici?"
+                    />
+                  </label>
+                  <div className="form-row">
+                    <label>
+                      Data dello scambio
+                      <input
+                        name="date"
+                        defaultValue={draft.date}
+                        type="date"
+                        required
+                        min={new Date().toISOString().slice(0, 10)}
+                      />
+                    </label>
+                    <label>
+                      Budget (€)
+                      <input
+                        name="budget"
+                        type="number"
+                        min="1"
+                        max="10000"
+                        defaultValue={draft.budget || "25"}
+                        required
+                      />
+                    </label>
+                  </div>
+                  <label>
+                    Dove? <small>facoltativo</small>
+                    <input
+                      name="location"
+                      defaultValue={draft.location}
+                      maxLength={200}
+                      placeholder="A casa, in ufficio, ovunque sia Natale"
+                    />
+                  </label>
+                  <label>
+                    Un messaggio per il gruppo
+                    <textarea
+                      name="description"
+                      defaultValue={draft.description}
+                      maxLength={1000}
+                      placeholder="Stesse persone, nuove sorprese."
+                    />
+                  </label>
+                  <label>
+                    Le vostre regole
+                    <textarea
+                      name="rules"
+                      defaultValue={draft.rules}
+                      maxLength={2000}
+                      placeholder="Un pensiero scelto con cura…"
+                    />
+                  </label>
+                  <button className="primary" disabled={busy || !authReady}>
+                    {uid || !configured
+                      ? "Crea il gruppo"
+                      : "Continua con email"}{" "}
+                    <ArrowRight size={17} />
+                  </button>
+                  {configured && !uid && (
+                    <p className="form-help">
+                      Al prossimo passaggio confermerai la tua email.
+                    </p>
+                  )}
+                </form>
+              </>
+            ) : modal === "login" ? (
+              <>
+                <h2>
+                  {loginSent ? (
+                    <>
+                      Controlla <em>la tua email.</em>
+                    </>
+                  ) : (
+                    <>
+                      Entra <em>sotto l’albero.</em>
+                    </>
+                  )}
+                </h2>
+                <p>
+                  {loginSent
+                    ? "Ti abbiamo inviato un link di accesso. Per ritrovare i dati del modulo, aprilo nello stesso browser."
+                    : "Riceverai un link per accedere senza password."}
+                </p>
+                {!loginSent && (
+                  <form onSubmit={login}>
+                    <label>
+                      La tua email
+                      <input
+                        type="email"
+                        autoComplete="email"
+                        required
+                        value={email}
+                        onChange={(e) => setEmail(e.target.value)}
+                        placeholder="tu@esempio.it"
+                      />
+                    </label>
+                    <button className="primary" disabled={busy}>
+                      {busy ? "Invio in corso…" : "Invia il link di accesso"}{" "}
+                      <Mail size={17} />
+                    </button>
+                  </form>
+                )}
+                {loginSent && (
+                  <button
+                    className="text-button"
+                    onClick={() => setLoginSent(false)}
+                  >
+                    Usa un altro indirizzo
+                  </button>
+                )}
+                {intent && !loginSent && (
+                  <button
+                    className="text-button"
+                    onClick={() => setModal(intent)}
+                  >
+                    Torna al modulo
+                  </button>
+                )}
+                {!configured && (
+                  <p className="form-help">
+                    Supabase non è ancora configurato. La demo è disponibile
+                    dalla homepage.
+                  </p>
+                )}
+              </>
+            ) : modal === "join" ? (
+              <>
+                <h2>
+                  C’è posto anche <em>per te.</em>
+                </h2>
+                <form onSubmit={join}>
+                  <label>
+                    Codice d’invito
+                    <input
+                      value={code}
+                      onChange={(e) => setCode(e.target.value)}
+                      required
+                      maxLength={32}
+                      placeholder="Il codice ricevuto dagli amici"
+                    />
+                  </label>
+                  <label>
+                    Nome o soprannome
+                    <input
+                      name="name"
+                      autoComplete="nickname"
+                      defaultValue={draft.name}
+                      required
+                      maxLength={60}
+                    />
+                  </label>
+                  <OrnamentPicker value={avatar} onChange={setAvatar} />
+                  <button disabled={busy || !authReady} className="primary">
+                    {uid || !configured
+                      ? "Entra nel gruppo"
+                      : "Continua con email"}{" "}
+                    <ArrowRight size={17} />
+                  </button>
+                </form>
+              </>
+            ) : modal === "share" ? (
+              <>
+                <h2>
+                  Invita al <em>gruppo.</em>
+                </h2>
+                <p>Chi apre il link può iscriversi con la propria email.</p>
+                <label htmlFor="invite-link">Link d’invito</label>
+                <input
+                  id="invite-link"
+                  readOnly
+                  value={inviteLink}
+                  onFocus={(e) => e.target.select()}
+                />
+                <div className="share-actions">
+                  <button className="secondary" onClick={copyInvite}>
+                    {copied ? <Check size={17} /> : <Copy size={17} />}{" "}
+                    {copied ? "Copiato" : "Copia link"}
+                  </button>
+                  <a
+                    className="secondary"
+                    href={`https://wa.me/?text=${encodeURIComponent(inviteLink)}`}
+                    target="_blank"
+                    rel="noreferrer"
+                  >
+                    WhatsApp <ArrowUpRight size={16} />
+                  </a>
+                  {typeof navigator !== "undefined" && "share" in navigator && (
+                    <button className="text-button" onClick={nativeShare}>
+                      <Share2 size={17} /> Altre opzioni
+                    </button>
+                  )}
+                </div>
+              </>
+            ) : modal === "draw" ? (
+              <>
+                <h2>
+                  Pronti per <em>la magia?</em>
+                </h2>
+                <p>
+                  L’estrazione chiude le iscrizioni. Tutti ricevono un solo
+                  nome, rispettando le esclusioni. Non si può ripetere per
+                  sbaglio.
+                </p>
+                <button className="primary" disabled={busy} onClick={draw}>
+                  Conferma l’estrazione <Sparkles size={17} />
+                </button>
+              </>
+            ) : modal === "photo" ? (
+              <Photo
+                onSave={async (blob, preview) => {
+                  if (isDemo) {
+                    setMembers(
+                      members.map((m) =>
+                        m.name === "Tu" ? { ...m, photo_url: preview } : m,
+                      ),
+                    );
+                    setModal("");
+                    return;
+                  }
+                  const path = `${event.id}/${uid}.jpg`;
+                  const { error: uploadError } = await supabase!.storage
+                    .from("avatars")
+                    .upload(path, blob, {
+                      contentType: "image/jpeg",
+                      upsert: true,
+                    });
+                  if (uploadError) throw uploadError;
+                  const { error } = await supabase!.rpc("set_photo", {
+                    event_id: event.id,
+                  });
+                  if (error) throw error;
+                  setModal("");
+                  signedPhotos.current.delete(path);
+                  setMembers((items) =>
+                    items.map((member) =>
+                      member.user_id === uid
+                        ? { ...member, photo_url: preview }
+                        : member,
+                    ),
+                  );
+                  setNotice("Foto salvata.");
+                }}
+              />
+            ) : modal === "settings" ? (
+              <>
+                <h2>
+                  Il vostro <em>Natale.</em>
+                </h2>
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const f = new FormData(e.currentTarget);
+                    const payload = Object.fromEntries(f.entries());
+                    run(async () => {
+                      if (isDemo)
+                        throw Error(
+                          "Impostazioni disponibili per i gruppi reali.",
+                        );
+                      const { error } = await supabase!.rpc("manage_event", {
+                        event_id: event.id,
+                        operation: "edit",
+                        payload,
+                      });
+                      if (error) throw error;
+                      setEvent({
+                        ...event,
+                        ...payload,
+                        budget: Number(payload.budget),
+                      } as Event);
+                      setModal("");
+                    });
+                  }}
+                >
+                  <label>
+                    Nome del gruppo
+                    <input
+                      name="name"
+                      defaultValue={event.name}
+                      required
+                      maxLength={100}
+                    />
+                  </label>
+                  <label>
+                    Data dello scambio
+                    <input
+                      type="date"
+                      name="exchange_date"
+                      defaultValue={event.exchange_date}
+                      required
+                    />
+                  </label>
+                  <label>
+                    Budget (€)
+                    <input
+                      name="budget"
+                      type="number"
+                      min="1"
+                      max="10000"
+                      defaultValue={event.budget}
+                      required
+                    />
+                  </label>
+                  <label>
+                    Luogo
+                    <input
+                      name="location"
+                      defaultValue={event.location}
+                      maxLength={200}
+                    />
+                  </label>
+                  <label>
+                    Descrizione
+                    <textarea
+                      name="description"
+                      defaultValue={event.description}
+                      maxLength={1000}
+                    />
+                  </label>
+                  <label>
+                    Regole
+                    <textarea
+                      name="rules"
+                      defaultValue={event.rules}
+                      maxLength={2000}
+                    />
+                  </label>
+                  <button disabled={busy} className="primary">
+                    Salva modifiche
+                  </button>
+                </form>
+                {event.status !== "drawn" && (
+                  <button
+                    className="text-button"
+                    onClick={() =>
+                      manage(event.status === "open" ? "close" : "reopen")
+                    }
+                  >
+                    {event.status === "open"
+                      ? "Chiudi le iscrizioni"
+                      : "Riapri le iscrizioni"}
+                  </button>
+                )}
+                {event.status === "drawn" && (
+                  <button
+                    className="text-button danger"
+                    onClick={() => setModal("reset")}
+                  >
+                    Annulla l’estrazione e riapri le iscrizioni
+                  </button>
+                )}
+                <button
+                  className="text-button danger"
+                  onClick={() => setModal("delete")}
+                >
+                  Elimina definitivamente il gruppo
+                </button>
+              </>
+            ) : modal === "reset" || modal === "delete" ? (
+              <>
+                <h2>
+                  {modal === "reset" ? "Ricominciare?" : "Salutare il gruppo?"}
+                </h2>
+                <p>
+                  {modal === "reset"
+                    ? "Gli abbinamenti precedenti saranno cancellati e il codice invito cambierà. Prima di confermare, avvisa tutti i partecipanti tramite WhatsApp: potrebbero aver già acquistato un regalo."
+                    : "Tutti i partecipanti, desideri, esclusioni e abbinamenti di questo gruppo saranno eliminati. Questa azione è definitiva."}
+                </p>
+                <button
+                  disabled={busy}
+                  className="primary"
+                  onClick={() =>
+                    manage(modal === "reset" ? "reset" : "delete", {
+                      confirmation: "RESET",
+                    })
+                  }
+                >
+                  Conferma {modal === "reset" ? "annullamento" : "eliminazione"}
+                </button>
+                <button
+                  className="text-button"
+                  onClick={() => setModal("settings")}
+                >
+                  Torna indietro
+                </button>
+              </>
+            ) : modal === "groups" ? (
+              <>
+                <h2>
+                  I tuoi <em>Natali.</em>
+                </h2>
+                {groupsLoading ? (
+                  <p role="status">Carico i tuoi gruppi…</p>
+                ) : mine.length ? (
+                  mine.map((g) => (
+                    <button
+                      className="group-link"
+                      key={g.id}
+                      onClick={() => openGroup(g)}
+                    >
+                      {g.name}
+                      <ArrowRight size={17} />
+                    </button>
+                  ))
+                ) : (
+                  <p>
+                    Non hai ancora gruppi. Il primo potrebbe essere bellissimo.
+                  </p>
+                )}
+                <button className="primary" onClick={() => setModal("create")}>
+                  Crea un gruppo <Plus size={17} />
+                </button>
+                <button
+                  className="text-button"
+                  onClick={() =>
+                    run(async () => {
+                      const { error } = await supabase!.auth.signOut();
+                      if (error) throw error;
+                    })
+                  }
+                >
+                  Esci
+                </button>
+              </>
+            ) : (
+              <>
+                <h2>
+                  Le sorprese restano <em>private.</em>
+                </h2>
+                <p>
+                  Conserviamo email di accesso, nome, avatar scelto, dati
+                  dell’evento e desideri per consentire lo scambio. I gruppi non
+                  sono pubblici. Solo chi ti è assegnato può leggere i tuoi
+                  desideri; l’organizzatore vede lo stato di apertura, non gli
+                  abbinamenti.
+                </p>
+                <p>
+                  L’autenticazione e il database sono gestiti da Supabase. La
+                  demo usa solo dati fittizi e non salva informazioni sul
+                  server.
+                </p>
+                <p>
+                  Prima del lancio pubblico occorre indicare titolare, contatto
+                  privacy, tempi di conservazione, basi giuridiche e accordi con
+                  i fornitori. Nessun tracciamento pubblicitario è implementato.
+                </p>
+                <p>
+                  Questa versione non è ancora aperta al pubblico: gestione
+                  cancellazioni e informativa definitiva devono essere
+                  completate prima della pubblicazione.
+                </p>
+              </>
+            )}
+          </section>
+        </div>
+      )}
+    </>
+  );
 }
