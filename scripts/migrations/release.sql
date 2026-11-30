@@ -27,7 +27,7 @@ select to_regclass('supabase_migrations.schema_migrations') is not null as has_c
 \ir catalog.sql
 \if :apply
   \if :current_reveal
-    \echo Migrazione già presente. Nessun SQL applicato.
+    \set migration_result 'già applicata; nessun aggiornamento dello schema'
   \else
     \ir fingerprint.sql
     \set before_protected :protected_fingerprint
@@ -43,9 +43,14 @@ select to_regclass('supabase_migrations.schema_migrations') is not null as has_c
     \else
       do $$ begin raise exception 'Dati o policy divergono dal controllo iniziale; rollback.'; end $$;
     \endif
-    \echo Migrazione 202611300001 verificata. Utenti, gruppi, foto, desideri, abbinamenti e policy intatti.
+    \set migration_result 'applicata; dati e policy verificati e invariati'
   \endif
+  \ir smoke-photo.sql
 \else
-  \echo Controllo completato in sola lettura.
+  \set migration_result 'controllo in sola lettura'
 \endif
 commit;
+\echo ::notice::set_photo :photo_status | Migrazione 202611300001 :migration_result
+\if :apply
+  \echo ::notice::Prova foto sul database :photo_smoke
+\endif
