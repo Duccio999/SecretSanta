@@ -26,7 +26,7 @@ jobs:
         run: |
           set -euo pipefail
           if curl -fsSL --max-time 8 https://webkit.org/blog/14787/webkit-features-in-safari-17-2/ -o "$RUNNER_TEMP/webkit-source"; then
-            python -c "from pathlib import Path; import re,sys; s=Path(sys.argv[1]).read_text(); p=[re.sub('<[^>]+>','',i).strip() for i in re.findall(r'<p[^>]*>.*?</p>',s,re.S) if 'localStorage' in i and 'cookie' in i]; print('::notice::' + ' '.join(p)[:800]) if p else None" "$RUNNER_TEMP/webkit-source"
+            python -c "from pathlib import Path; import re,sys; s=Path(sys.argv[1]).read_text(); p=[re.sub('<[^>]+>','',i).strip() for i in re.findall(r'<p[^>]*>.*?</p>',s,re.S) if 'cookie' in i.lower() and any(term in i.lower() for term in ('home screen', 'storage', 'web app'))]; print('::notice::' + ' '.join(p)[:800]) if p else None" "$RUNNER_TEMP/webkit-source"
           fi
           set -euo pipefail
           network=santa-webkit-invite
@@ -185,6 +185,15 @@ jobs:
             await page.getByRole('button',{name:'Accedi',exact:true}).first().click();
             await expect(page.getByRole('button',{name:'Ho già un codice'})).toBeVisible();
             console.log('Profilo standalone indipendente: l’accesso è disponibile all’apertura dall’icona anche se l’altro profilo ha una sessione.');
+            await page.getByLabel('La tua email').fill(owner);
+            await page.getByRole('button',{name:'Invia l’email di accesso'}).click();
+            const appEmail = await accessEmail(owner,origin+'/?vista=gruppi');
+            await enterCode(page,appEmail.code);
+            await expect(page.getByText(owner,{exact:true})).toBeVisible();
+            await expect(page.getByRole('button',{name:groupName})).toBeVisible();
+            await page.getByRole('button',{name:'Esci',exact:true}).click();
+            await expect(page.getByRole('button',{name:'Accedi',exact:true}).first()).toBeVisible();
+            console.log('Dopo l’accesso nel browser, lo stesso utente ha eseguito il primo accesso dalla schermata iniziale della PWA con il codice e ha ritrovato i propri gruppi.');
             await requestFromInvite(page,invite);
             const newAccount = await accessEmail(member,callback);
             assert.match(newAccount.confirmation.searchParams.get('type'), /signup|email/);
@@ -237,3 +246,43 @@ jobs:
           if ((result != 0)); then grep -vE '(token=|access_token|refresh_token|[0-9]{6,})' "$RUNNER_TEMP/result" | tail -16; exit "$result"; fi
           cat "$RUNNER_TEMP/result"
           echo '::notice::WebKit iPhone emulato, GoTrue, SMTP e PostgreSQL isolati. OTP per nuovi iscritti e account esistenti, riapertura standalone, invito, rifiuto del riuso e link tradizionale verificati.'
+      - name: Controlla la schermata OTP in produzione da WebKit
+        shell: bash
+        env:
+          PRODUCTION_SHA: d659d83b3c662ac7829d0277c6b7149d2d968a9e
+        run: |
+          node --input-type=module <<'JS'
+          import assert from 'node:assert/strict';
+          import { devices, expect, webkit } from '@playwright/test';
+          const origin = 'https://secret-santa-navy-gamma.vercel.app';
+          let live = false;
+          for (let attempt = 0; attempt < 30 && !live; attempt++) {
+            const response = await fetch(origin+'/?qa_revision='+process.env.PRODUCTION_SHA+'&attempt='+attempt, {headers:{'cache-control':'no-cache'},signal:AbortSignal.timeout(10000)}).catch(()=>null);
+            live = response?.ok && response.headers.get('x-sottolalbero-revision') === process.env.PRODUCTION_SHA;
+            await response?.body?.cancel();
+            if (!live) await new Promise(resolve => setTimeout(resolve, 6000));
+          }
+          assert.ok(live, 'Revision available in production');
+          const browser = await webkit.launch();
+          try {
+            const context = await browser.newContext({...devices['iPhone 13'],reducedMotion:'reduce'});
+            await context.addInitScript(()=>Object.defineProperty(navigator,'standalone',{value:true}));
+            const page = await context.newPage();
+            await page.goto(origin+'/');
+            await page.getByRole('button',{name:'Accedi',exact:true}).first().click();
+            await page.getByRole('button',{name:'Ho già un codice'}).click();
+            await expect(page.getByLabel('Codice di accesso')).toBeVisible();
+            await expect(page.getByLabel('Codice di accesso')).toHaveAttribute('autocomplete','one-time-code');
+            await page.goto(origin+'/accesso/invito/CODICEQA');
+            await page.getByLabel('Nome o soprannome').fill('Visitatore QA');
+            await page.getByRole('button',{name:'Continua con email'}).click();
+            await page.getByRole('button',{name:'Ho già un codice'}).click();
+            await expect(page.getByLabel('Codice di accesso')).toBeVisible();
+            await page.getByRole('button',{name:'Torna al modulo'}).click();
+            await expect(page.getByLabel('Codice d’invito')).toHaveValue('CODICEQA');
+            await expect(page.getByRole('heading',{name:'Porta il Natale con te.'})).toHaveCount(0);
+            console.log('::notice::Commit pubblico verificato in WebKit. Il modulo codice apre dalla PWA e nel flusso invito, senza usare account o inviare email di produzione.');
+          } finally {
+            await browser.close();
+          }
+          JS
