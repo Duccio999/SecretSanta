@@ -7,59 +7,74 @@ permissions:
 jobs:
   inspect:
     runs-on: ubuntu-latest
-    timeout-minutes: 3
+    timeout-minutes: 10
+    env:
+      EXPECTED_SHA: 7b4534883895e98fcaa880d9d331150705032b79
+      PRODUCTION_URL: https://secret-santa-navy-gamma.vercel.app/
     steps:
-      - name: Verifica homepage e lucine in produzione
-        env:
-          EXPECTED_SHA: 131916e748b932b40fe318a25c6e0f2de627cd02
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ env.EXPECTED_SHA }}
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24
+      - name: Installa le dipendenze bloccate
+        run: npm ci --no-audit --no-fund
+      - name: Verifica la revisione del dominio pubblico
+        shell: bash
         run: |
+          set -euo pipefail
+          for attempt in {1..40}; do
+            headers="$(curl --proto '=https' --max-time 10 -fsS -H 'Cache-Control: no-cache' -D - -o /dev/null "${PRODUCTION_URL}?scene=${EXPECTED_SHA}&attempt=${attempt}" || true)"
+            revision="$(awk 'tolower($1) == "x-sottolalbero-revision:" {gsub(/\r/, "", $2); print $2}' <<< "$headers")"
+            if [[ "$revision" == "$EXPECTED_SHA" ]]; then
+              echo "::notice::Revisione su Vercel: $EXPECTED_SHA"
+              exit 0
+            fi
+            sleep 10
+          done
+          echo '::error::Revisione attesa non disponibile durante il collaudo.'
+          exit 1
+      - name: Confronta i fotogrammi con Chrome in profilo Android
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat > playwright.public.config.ts <<'CONFIG'
+          import { defineConfig } from '@playwright/test';
+          import local from './playwright.config';
+          export default defineConfig({
+            ...local,
+            webServer: undefined,
+            use: {
+              ...local.use,
+              baseURL: process.env.PRODUCTION_URL,
+              extraHTTPHeaders: { 'Cache-Control': 'no-cache' },
+            },
+          });
+          CONFIG
+          export PLAYWRIGHT_CHROMIUM_EXECUTABLE="$(command -v google-chrome)"
+          export PLAYWRIGHT_JSON_OUTPUT_FILE="$RUNNER_TEMP/production-scene.json"
+          npm run test:e2e -- --config=playwright.public.config.ts --project=android --grep='fotogrammi|catene' --reporter=line,json
           python3 - <<'PY'
+          import base64
+          import json
           import os
-          import re
-          import time
-          from html.parser import HTMLParser
-          from urllib.parse import urljoin, urlsplit
-          from urllib.request import Request, urlopen
+          from pathlib import Path
 
-          origin = 'https://secret-santa-navy-gamma.vercel.app/'
-          expected = os.environ['EXPECTED_SHA']
-
-          class Scene(HTMLParser):
-              def __init__(self):
-                  super().__init__()
-                  self.css = set()
-                  self.bulbs = 0
-              def handle_starttag(self, tag, attrs):
-                  props = dict(attrs)
-                  if tag == 'link' and props.get('rel') == 'stylesheet':
-                      asset = urljoin(origin, props.get('href', ''))
-                      parsed = urlsplit(asset)
-                      if parsed.scheme == 'https' and parsed.netloc == urlsplit(origin).netloc and parsed.path.startswith('/_next/static/'):
-                          self.css.add(asset)
-                  if tag == 'i' and 'tree-bulb' in props.get('class', '').split():
-                      self.bulbs += 1
-
-          for attempt in range(5):
-              with urlopen(Request(f'{origin}?probe=albero-{attempt}', headers={'Cache-Control': 'no-cache'}), timeout=10) as response:
-                  status = response.status
-                  version = response.headers.get('x-sottolalbero-revision', '')
-                  body = response.read(2_000_000).decode('utf-8', errors='replace')
-              if status == 200 and version == expected:
-                  break
-              if attempt < 4:
-                  time.sleep(12)
-          print(f'::notice::Homepage HTTP {status}')
-          print('::notice::Revisione pubblica:', version if re.fullmatch(r'[a-f0-9]{40}', version) else 'assente')
-          scene = Scene()
-          scene.feed(body)
-          style = False
-          for asset in scene.css:
-              with urlopen(asset, timeout=10) as response:
-                  css = response.read(2_000_000).decode('utf-8', errors='replace')
-              if all(name in css for name in ('tree-twinkle', 'tree-star-glow', 'prefers-reduced-motion', '--bulb-intensity')):
-                  style = True
-                  break
-          print(f'::notice::Lucine nell’HTML: {scene.bulbs}; animazioni e movimento ridotto nel CSS: {"sì" if style else "no"}')
-          if status != 200 or version != expected or scene.bulbs != 27 or not style:
-              raise SystemExit('Revisione attesa o asset delle lucine non ancora disponibili.')
+          report = json.loads(Path(os.environ['PLAYWRIGHT_JSON_OUTPUT_FILE']).read_text())
+          attachments = [attachment for suite in report['suites'] for spec in suite.get('specs', [])
+                         for test in spec['tests'] for result in test['results']
+                         for attachment in result['attachments']]
+          metric = next(a for a in attachments if a['name'] == 'Contrasto dei fotogrammi')
+          result = json.loads(base64.b64decode(metric['body']))
+          print(f"::notice::Chrome con profilo Android, fotogrammi pubblici: {result['cyclingBulbs']} lucine con contrasto misurato; {result['movingSnowPixels']} pixel di neve in movimento nell’area campione.")
           PY
+      - name: Conserva i fotogrammi del sito pubblico
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: Fotogrammi homepage su Chrome
+          path: test-results/**/scena-*.png
+          if-no-files-found: ignore
+          retention-days: 14
