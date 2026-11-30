@@ -91,15 +91,20 @@ async function receive(box, target, kind) {
       if (box.used.has(id)) continue;
       box.used.add(id);
       const message = await json(mailboxOrigin + '/messages/' + id, 'GET', undefined, box.headers);
-      const body = [message.text, ...(message.html || [])].join('\n');
-      const links = [...body.replaceAll('&amp;', '&').matchAll(/https:\/\/[^\s<>"']+/g)].map(([item]) => {
+      const html = Array.isArray(message.html) ? message.html.join('\n') : message.html || '';
+      const body = [message.text, html].join('\n');
+      const buttonLinks = [...html.matchAll(/\bhref\s*=\s*["'](https:\/\/[^"']+)["']/gi)].map(([, item]) => item);
+      const textLinks = [...(message.text || '').matchAll(/https:\/\/[^\s<>"']+/g)].map(([item]) => item.replace(/[)\].,]+$/, ''));
+      const links = [...buttonLinks, ...textLinks].map((item) => {
+        item = item.replace(/&(?:amp|#38|#x26);/gi, '&');
         try { return new URL(item); } catch { return null; }
       });
       const link = links.find((item) => item?.origin === authOrigin && item.pathname === '/auth/v1/verify' && item.searchParams.has('token'));
       if (!link) throw Error(`Email ${kind} priva del link di verifica atteso`);
       const redirect = link.searchParams.get('redirect_to');
       const destination = redirect ? new URL(redirect) : null;
-      notice(`Email reale ${kind}: ricevuta, tipo=${link.searchParams.get('type')}, host previsto=${destination?.hostname === new URL(origin).hostname}, HTTPS=${destination?.protocol === 'https:'}, destinazione integra=${destination?.href === target}, template Sottolalbero=${/sottolalbero/i.test(message.subject+' '+body)}.`);
+      const expected = new URL(target);
+      notice(`Email reale ${kind}: ricevuta, tipo=${link.searchParams.get('type')}, pulsante HTML=${buttonLinks.length > 0}, HTTPS=${destination?.protocol === 'https:'}, percorso corretto=${destination?.pathname === expected.pathname}, destinazione radice=${destination?.pathname === '/'}, template Sottolalbero=${/sottolalbero/i.test(message.subject+' '+body)}.`);
       return { link, destination };
     }
     await sleep(2500);
@@ -147,6 +152,7 @@ try {
   await send(owner, probe, 'conferma organizzatore');
   const ownerMail = await receive(owner, probe, 'conferma organizzatore');
   const organiserAuth = await consumeLink(ownerMail.link);
+  notice(`Conferma email reale: token accettato da Supabase, HTTPS=${organiserAuth.destination.protocol === 'https:'}, callback mantenuto=${organiserAuth.destination.pathname === new URL(probe).pathname}, radice=${organiserAuth.destination.pathname === '/'}.`);
   if (ownerMail.destination?.href !== probe || organiserAuth.destination.href !== probe) {
     safeFailure = 'destinazione del link email o della verifica differente dal callback richiesto';
     throw Error('Config Auth perde il callback');
