@@ -1,0 +1,61 @@
+name: Leggi stato pubblico Sottolalbero
+on:
+  push:
+    branches: [diagnosi/vercel-foto]
+permissions:
+  contents: read
+jobs:
+  inspect:
+    runs-on: ubuntu-latest
+    timeout-minutes: 3
+    steps:
+      - name: Leggi soltanto homepage e asset pubblici
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from urllib.request import Request, urlopen
+          from urllib.parse import urljoin, urlsplit
+          from urllib.error import HTTPError, URLError
+          from html.parser import HTMLParser
+          import re
+
+          origin = 'https://secret-santa-navy-gamma.vercel.app/'
+          req = Request(origin + '?probe=foto-a5d39b6', headers={'Cache-Control':'no-cache'})
+          try:
+              with urlopen(req, timeout=12) as response:
+                  print('::notice::Homepage HTTP', response.status)
+                  version = response.headers.get('x-sottolalbero-revision', '')
+                  print('::notice::Revisione pubblica:', version if re.fullmatch(r'[a-f0-9]{40}', version) else 'assente')
+                  body = response.read(2_000_000).decode('utf-8', errors='replace')
+          except HTTPError as error:
+              print('::error::Homepage non accessibile, HTTP', error.code)
+              raise SystemExit(1)
+          except URLError:
+              print('::error::Homepage non raggiungibile')
+              raise SystemExit(1)
+
+          class Scripts(HTMLParser):
+              def __init__(self):
+                  super().__init__()
+                  self.urls = []
+              def handle_starttag(self, tag, attrs):
+                  src = dict(attrs).get('src', '')
+                  if tag == 'script' and src:
+                      url = urljoin(origin, src)
+                      if urlsplit(url).netloc == urlsplit(origin).netloc and urlsplit(url).path.startswith('/_next/static/'):
+                          self.urls.append(url)
+
+          scripts = Scripts()
+          scripts.feed(body)
+          found = False
+          for asset in set(scripts.urls):
+              try:
+                  with urlopen(asset, timeout=9) as response:
+                      script = response.read(3_000_000).decode('utf-8', errors='replace')
+                      if 'Riprova il collegamento' in script and 'File dalla fotocamera' in script:
+                          found = True
+                          break
+              except (HTTPError, URLError):
+                  continue
+          print('::notice::Marcatori del nuovo ritaglio:', 'presenti' if found else 'assenti')
+          PY
