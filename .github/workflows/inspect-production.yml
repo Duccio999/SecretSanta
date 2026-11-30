@@ -1,77 +1,36 @@
-name: Collaudo PWA in Chrome e WebKit
+name: Diagnostica risposte pubbliche PWA
 on:
   push:
     branches: [diagnosi/vercel-foto]
 permissions:
   contents: read
 jobs:
-  chrome:
+  public:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
-    env:
-      EXPECTED_SHA: f22982e51e6824633ee26eb0fa8de0f868b95330
-      PWA_URL: https://secret-santa-navy-gamma.vercel.app/
+    timeout-minutes: 2
     steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          ref: ${{ env.EXPECTED_SHA }}
-          persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: 24
-      - run: npm ci --no-audit --no-fund
-      - name: Attendi la revisione su Vercel
-        shell: bash
+      - name: Leggi solo intestazioni pubbliche ed esiti di verifica
         run: |
-          set -euo pipefail
-          for attempt in {1..45}; do
-            headers="$(curl --proto '=https' --max-time 10 -fsS -D - -o /dev/null "${PWA_URL}?pwa=${EXPECTED_SHA}&try=$attempt" || true)"
-            if grep -Fqi "x-sottolalbero-revision: $EXPECTED_SHA" <<< "$headers"; then exit 0; fi
-            sleep 10
-          done
-          exit 1
-      - name: Controlla l’installabilità del dominio pubblico in Chrome
-        shell: bash
-        run: |
-          set -euo pipefail
-          cat > playwright.public.config.ts <<'CONFIG'
-          import { defineConfig } from '@playwright/test';
-          import local from './playwright.config';
-          export default defineConfig({
-            ...local,
-            webServer: undefined,
-            use: { ...local.use, baseURL: process.env.PWA_URL },
-          });
-          CONFIG
-          export PLAYWRIGHT_CHROMIUM_EXECUTABLE="$(command -v google-chrome)"
-          npm run test:e2e -- --config=playwright.public.config.ts --project=desktop tests/e2e/pwa.spec.ts -g 'il manifest'
-          echo "::notice::Chrome ha verificato l’installabilità della PWA HTTPS alla revisione $EXPECTED_SHA."
-  webkit:
-    runs-on: ubuntu-latest
-    timeout-minutes: 8
-    steps:
-      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
-        with:
-          ref: f22982e51e6824633ee26eb0fa8de0f868b95330
-          persist-credentials: false
-      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
-        with:
-          node-version: 24
-      - run: npm ci --no-audit --no-fund
-      - run: npx playwright install --with-deps webkit
-      - run: npm run build
-      - name: Verifica istruzioni, standalone e service worker in WebKit
-        shell: bash
-        run: |
-          set -euo pipefail
-          cat > playwright.webkit.config.ts <<'CONFIG'
-          import { defineConfig, devices } from '@playwright/test';
-          import local from './playwright.config';
-          export default defineConfig({
-            ...local,
-            use: { baseURL: 'http://127.0.0.1:3300' },
-            projects: [{ name: 'iphone', use: devices['iPhone 13'] }],
-          });
-          CONFIG
-          npm run test:e2e -- --config=playwright.webkit.config.ts --project=iphone tests/e2e/pwa.spec.ts -g 'iOS:'
-          echo '::notice::WebKit con profilo iPhone: service worker, istruzioni Condividi e soppressione in standalone verificati.'
+          python3 - <<'PY'
+          from hashlib import sha256
+          from urllib.request import urlopen, Request
+          from urllib.parse import urlencode
+          import json, time
+
+          root = 'https://secret-santa-navy-gamma.vercel.app/'
+          revision = 'f22982e51e6824633ee26eb0fa8de0f868b95330'
+          routes = {
+            'gruppo': 'gruppo=00000000-0000-4000-8000-000000000001',
+            'lista': 'vista=gruppi',
+          }
+          for label,query in routes.items():
+              for suffix in ('release='+revision, 'probe='+str(time.time_ns())):
+                  with urlopen(Request(root+'?'+query+'&'+suffix,headers={'Cache-Control':'no-cache'}),timeout=10) as response:
+                      body = response.read().decode()
+                      headers = response.headers
+                      print(f'::notice::{label} {suffix.split("=")[0]}: HTTP {response.status}, SHA={headers.get("x-sottolalbero-revision")}, caricamento={"Stiamo ritrovando la tua sessione." in body}, gruppo visibile={chr(34)+"group-hero"+chr(34) in body}, robots={headers.get("x-robots-tag")}, referrer={headers.get("referrer-policy")}')
+          for file in ('manifest.webmanifest', 'sw.js', 'offline.html', 'pwa/avvio-1170x2532.png'):
+              with urlopen(Request(root+file, headers={'Cache-Control':'no-cache'}),timeout=10) as response:
+                  body = response.read()
+                  print(f'::notice::{file}: HTTP {response.status}, tipo={response.headers.get("content-type")}, cache={response.headers.get("cache-control")}, worker revisione corretta={revision.encode() in body if file=="sw.js" else "n/a"}')
+          PY
