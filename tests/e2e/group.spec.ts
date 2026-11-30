@@ -1,4 +1,7 @@
-import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+import { chromium, expect, test, type BrowserContext, type Page } from "@playwright/test";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   installGateway,
   mockInboxLink,
@@ -6,6 +9,7 @@ import {
   seed,
   sql,
   testOrigin,
+  type RefreshFixture,
 } from "./fixtures/postgres";
 
 test("sei partecipanti con PostgreSQL isolato e callback email simulato", async ({
@@ -16,11 +20,13 @@ test("sei partecipanti con PostgreSQL isolato e callback email simulato", async 
       info.project.name !== "desktop",
     "One opt-in isolated database and local synthetic email fixture",
   );
-  test.setTimeout(90000);
+  test.setTimeout(120000);
   await seed();
   const inbox = new Map<string, string>();
   const contexts: BrowserContext[] = [];
   const photos = new Map<string, Buffer>();
+  const profile = await mkdtemp(join(tmpdir(), "sottolalbero-browser-"));
+  const refresh: RefreshFixture = { requests: 0 };
   async function session() {
     const context = await browser.newContext({
       baseURL: testOrigin,
@@ -30,7 +36,7 @@ test("sei partecipanti con PostgreSQL isolato e callback email simulato", async 
     await installGateway(context, inbox, photos);
     return context.newPage();
   }
-  async function access(page: Page, index: number, expected: string) {
+  async function access(page: Page, index: number, expected: string, destination = page) {
     const person = people[index];
     await page.getByLabel("La tua email").fill(person.email);
     await page
@@ -41,7 +47,28 @@ test("sei partecipanti con PostgreSQL isolato e callback email simulato", async 
     ).toBeVisible();
     const redirect = inbox.get(person.email)!;
     expect(redirect).toContain(expected);
-    await page.goto(mockInboxLink(redirect, person));
+    await destination.goto(mockInboxLink(redirect, person));
+  }
+
+  async function openProfile() {
+    const context = await chromium.launchPersistentContext(profile, {
+      baseURL: testOrigin,
+      executablePath: process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE || "/usr/bin/chromium",
+      reducedMotion: "reduce",
+    });
+    contexts.push(context);
+    await installGateway(context, inbox, photos, refresh);
+    return context.pages()[0] ?? context.newPage();
+  }
+
+  async function expireStoredAccessToken(page: Page) {
+    await page.evaluate(() => {
+      const key = Object.keys(localStorage).find((name) => name.endsWith("-auth-token"));
+      if (!key) throw Error("Missing fixture session");
+      const session = JSON.parse(localStorage.getItem(key)!);
+      session.expires_at = Math.floor(Date.now() / 1000) - 1;
+      localStorage.setItem(key, JSON.stringify(session));
+    });
   }
 
   try {
@@ -262,18 +289,92 @@ test("sei partecipanti con PostgreSQL isolato e callback email simulato", async 
           `Il desiderio di ${target.name}`,
         );
     }
-    const secondDevice = await session();
-    await secondDevice.goto("/");
-    await secondDevice
-      .getByRole("button", { name: "Accedi", exact: true })
-      .click();
-    await access(secondDevice, 1, testOrigin);
-    await secondDevice.getByRole("button", { name: "I miei gruppi" }).click();
-    await secondDevice.getByRole("button", { name: "Natale QA" }).click();
+    const groupPath = `/?gruppo=${eventId}`;
+    let secondDevice = await openProfile();
+    const invitationView = await session();
+    await invitationView.goto(invite);
+    await invitationView.getByLabel("Nome o soprannome").fill(people[1].name);
+    await invitationView.getByRole("button", { name: "Continua con email" }).click();
+    await access(invitationView, 1, new URL(invite).search, secondDevice);
+    await expect(secondDevice).toHaveURL(testOrigin + groupPath);
     await secondDevice
       .getByRole("button", { name: "Rivedi il destinatario" })
       .click();
     await expect(secondDevice.locator(".recipient h2")).toBeVisible();
+    await secondDevice.reload();
+    await expect(secondDevice.getByRole("heading", { name: "Natale QA" })).toBeVisible();
+    await expect(secondDevice.locator(".recipient h2")).toHaveCount(0);
+    await expect(secondDevice).toHaveURL(testOrigin + groupPath);
+    await expect(secondDevice.getByLabel("I tuoi desideri")).toHaveValue(`Il desiderio di ${people[1].name}`);
+    await expect(secondDevice.locator(".member img")).toBeVisible();
+    inbox.delete(people[1].email);
+
+    await secondDevice.context().close();
+    secondDevice = await openProfile();
+    await secondDevice.goto(groupPath);
+    await expect(secondDevice.getByRole("heading", { name: "Natale QA" })).toBeVisible();
+    await expect(secondDevice.getByLabel("La tua email")).toHaveCount(0);
+    await secondDevice.getByRole("button", { name: "I miei Secret Santa" }).click();
+    await expect(secondDevice.getByText(people[1].email)).toBeVisible();
+    await secondDevice.reload();
+    await expect(secondDevice.getByRole("button", { name: "Natale QA" })).toBeVisible();
+    await secondDevice.goBack();
+    await expect(secondDevice).toHaveURL(testOrigin + groupPath);
+    await expect(secondDevice.getByRole("heading", { name: "Natale QA" })).toBeVisible();
+    expect(inbox.has(people[1].email)).toBe(false);
+
+    await secondDevice.goto(`${groupPath}&callback=scaduto#error=access_denied&error_code=otp_expired`);
+    await expect(secondDevice.getByRole("heading", { name: "Natale QA" })).toBeVisible();
+    await expect(secondDevice.getByLabel("La tua email")).toHaveCount(0);
+    await expect(secondDevice).toHaveURL(/callback=scaduto$/);
+    await secondDevice.goto(groupPath);
+    await expect(secondDevice.getByRole("heading", { name: "Natale QA" })).toBeVisible();
+
+    await expireStoredAccessToken(secondDevice);
+    let releaseRefresh: () => void = () => {};
+    refresh.pause = new Promise<void>((resolve) => { releaseRefresh = resolve; });
+    try {
+      await secondDevice.reload({ waitUntil: "domcontentloaded" });
+      await expect.poll(() => refresh.requests).toBe(1);
+      await expect(secondDevice.getByRole("status", { name: "" }).filter({ hasText: "Stiamo ritrovando la tua sessione" })).toBeVisible();
+      await expect(secondDevice.getByLabel("La tua email")).toHaveCount(0);
+    } finally {
+      releaseRefresh();
+      refresh.pause = undefined;
+    }
+    await expect(secondDevice.getByRole("heading", { name: "Natale QA" })).toBeVisible();
+    expect(inbox.has(people[1].email)).toBe(false);
+
+    refresh.reject = true;
+    await expireStoredAccessToken(secondDevice);
+    await secondDevice.reload();
+    await expect(secondDevice.getByLabel("La tua email")).toBeVisible();
+    expect(refresh.received).toBe(`test-rotated:${people[1].id}`);
+    await expect(secondDevice).toHaveURL(testOrigin + groupPath);
+    await expect(secondDevice.getByRole("heading", { name: "Natale QA" })).toHaveCount(0);
+    await access(secondDevice, 1, `gruppo=${eventId}`);
+    await expect(secondDevice.getByLabel("I tuoi desideri")).toHaveValue(`Il desiderio di ${people[1].name}`);
+    await expect(secondDevice.locator(".member img")).toBeVisible();
+    await secondDevice.getByRole("button", { name: "Rivedi il destinatario" }).click();
+    await expect(secondDevice.locator(".recipient h2")).toHaveText(
+      people.find((person) => person.id === assignments.find(
+        (row: { giver: string }) => row.giver === people[1].id,
+      ).recipient)!.name,
+    );
+    await secondDevice.getByRole("button", { name: "I miei Secret Santa" }).click();
+    await secondDevice.getByRole("button", { name: "Esci", exact: true }).click();
+    await expect(secondDevice).toHaveURL(testOrigin + "/");
+    await secondDevice.goto(groupPath);
+    await expect(secondDevice.getByLabel("La tua email")).toBeVisible();
+    await expect(secondDevice.locator(".recipient h2")).toHaveCount(0);
+    await expect(guest.getByRole("heading", { name: "Natale QA" })).toBeVisible();
+
+    const outsider = await session();
+    await outsider.goto(groupPath);
+    await access(outsider, 6, `gruppo=${eventId}`);
+    await expect(outsider.getByRole("heading", { name: "Gruppo non disponibile." })).toBeVisible();
+    await expect(outsider.getByRole("heading", { name: "Natale QA" })).toHaveCount(0);
+    await expect(outsider.locator(".recipient h2")).toHaveCount(0);
 
     await guest.goto("/?invito=INESISTENTE");
     await guest.getByLabel("Nome o soprannome").fill(people[1].name);
@@ -286,5 +387,6 @@ test("sei partecipanti con PostgreSQL isolato e callback email simulato", async 
     );
   } finally {
     await Promise.all(contexts.map((context) => context.close()));
+    await rm(profile, { force: true, recursive: true });
   }
 });

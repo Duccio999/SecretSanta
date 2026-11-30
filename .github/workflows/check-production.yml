@@ -44,3 +44,26 @@ jobs:
           done
           echo "::error::Il commit atteso non risulta verificato all’URL di produzione."
           exit 1
+
+      - name: Verifica l’ingresso pubblico alle schermate riservate
+        shell: bash
+        run: |
+          set -euo pipefail
+          temp_dir="$(mktemp -d)"
+          trap 'rm -rf "$temp_dir"' EXIT
+          for screen in 'gruppo=00000000-0000-4000-8000-000000000001' 'vista=gruppi'; do
+            curl --proto '=https' --max-time 15 -fsS \
+              -H 'Cache-Control: no-cache' -D "$temp_dir/headers" -o "$temp_dir/page" \
+              "${PRODUCTION_URL}?${screen}&release=${EXPECTED_SHA}"
+            grep -Fqi "x-sottolalbero-revision: $EXPECTED_SHA" "$temp_dir/headers"
+            grep -Fq 'Stiamo ritrovando la tua sessione.' "$temp_dir/page"
+            if grep -Fq 'class="group-hero"' "$temp_dir/page"; then
+              echo '::error::Una pagina riservata è stata renderizzata senza sessione.'
+              exit 1
+            fi
+            if [[ "$screen" == gruppo=* ]]; then
+              grep -Fqi 'x-robots-tag: noindex, nofollow' "$temp_dir/headers"
+              grep -Fqi 'referrer-policy: no-referrer' "$temp_dir/headers"
+            fi
+          done
+          echo '::notice::Link gruppo e I miei Secret Santa verificati senza sessione sul sito pubblico.'

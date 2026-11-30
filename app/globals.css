@@ -471,6 +471,43 @@ small {
   }
 }
 
+.session-page {
+  min-height: min(68vh, 35rem);
+  display: grid;
+  place-items: center;
+  padding: 2.5rem 1.25rem;
+}
+.session-panel {
+  width: min(100%, 35rem);
+  border: 1px solid var(--line);
+  padding: clamp(1.5rem, 6vw, 3.5rem);
+  background: var(--paper);
+}
+.session-panel > svg {
+  color: var(--wine);
+}
+.session-panel h1 {
+  margin: 0.65rem 0;
+  font-size: clamp(2.2rem, 6.8vw, 3.25rem);
+}
+.session-panel .primary,
+.session-panel .text-button {
+  margin-top: 1.1rem;
+}
+.session-indicator {
+  display: block;
+  width: 2.5rem;
+  height: 3px;
+  margin-top: 1.3rem;
+  background: currentColor;
+  transform-origin: left;
+  animation: session-breathe 1.8s ease-in-out infinite alternate;
+}
+@keyframes session-breathe {
+  from { opacity: 0.35; transform: scaleX(0.55); }
+  to { opacity: 0.85; transform: scaleX(1); }
+}
+
 .steps,
 .privacy-banner {
   width: min(90%, 1370px);

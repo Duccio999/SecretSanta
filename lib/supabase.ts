@@ -27,6 +27,12 @@ export const supabase =
   projectUrl && publishableKey
     ? createClient(projectUrl, publishableKey, {
         global: { fetch: observedFetch },
+        auth: {
+          persistSession: true,
+          autoRefreshToken: true,
+          detectSessionInUrl: true,
+          flowType: "implicit",
+        },
       })
     : null;
 

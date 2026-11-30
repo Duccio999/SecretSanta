@@ -50,17 +50,7 @@ export async function seed() {
     insert into auth.users (id) values ${people.map((person) => `(${quote(person.id)})`).join(",")} on conflict do nothing;`);
 }
 
-export function mockInboxLink(
-  redirect: string,
-  person: (typeof people)[number],
-) {
-  const url = new URL(redirect);
-  if (url.origin !== testOrigin)
-    throw Error("Test links must stay on loopback.");
-  // An external email verification request changes documents before the final
-  // URL fragment is parsed. Emulate that navigation even when the invite query
-  // already matches the applicant's current location.
-  url.searchParams.set("qa_callback", "1");
+function testAccessToken(person: (typeof people)[number]) {
   const header = Buffer.from(
     JSON.stringify({ alg: "HS256", typ: "JWT" }),
   ).toString("base64url");
@@ -72,10 +62,21 @@ export function mockInboxLink(
     }),
   ).toString("base64url");
   const data = `${header}.${claims}`;
-  const token = `${data}.${createHmac("sha256", fixtureKey).update(data).digest("base64url")}`;
+  return `${data}.${createHmac("sha256", fixtureKey).update(data).digest("base64url")}`;
+}
+
+export function mockInboxLink(
+  redirect: string,
+  person: (typeof people)[number],
+) {
+  const url = new URL(redirect);
+  if (url.origin !== testOrigin)
+    throw Error("Test links must stay on loopback.");
+  // Email verification navigates to a fresh document even when the query matches.
+  url.searchParams.set("qa_callback", String(Date.now()));
   url.hash = new URLSearchParams({
-    access_token: token,
-    refresh_token: "test-refresh",
+    access_token: testAccessToken(person),
+    refresh_token: `test-refresh:${person.id}`,
     token_type: "bearer",
     expires_in: "3600",
     type: "magiclink",
@@ -83,10 +84,18 @@ export function mockInboxLink(
   return url.href;
 }
 
+export type RefreshFixture = {
+  requests: number;
+  received?: string;
+  pause?: Promise<void>;
+  reject?: boolean;
+};
+
 export async function installGateway(
   context: BrowserContext,
   inbox: Map<string, string>,
   photos: Map<string, Buffer>,
+  refresh?: RefreshFixture,
 ) {
   await context.route("**/*", async (route) => {
     const url = new URL(route.request().url());
@@ -123,6 +132,24 @@ export async function installGateway(
         return result({ msg: "Unknown test account" }, 400);
       inbox.set(body.email, redirect);
       return result({});
+    }
+    if (url.pathname === "/auth/v1/token" && url.searchParams.get("grant_type") === "refresh_token") {
+      const token: string = body.refresh_token ?? "";
+      const person = people.find(({ id }) => token === `test-refresh:${id}` || token === `test-rotated:${id}`);
+      if (refresh) {
+        refresh.requests++;
+        refresh.received = token;
+        await refresh.pause;
+      }
+      if (!person || refresh?.reject)
+        return result({ code: "refresh_token_not_found", msg: "Invalid test refresh token" }, 400);
+      return result({
+        access_token: testAccessToken(person),
+        refresh_token: `test-rotated:${person.id}`,
+        token_type: "bearer",
+        expires_in: 3600,
+        user: { id: person.id, email: person.email, aud: "authenticated" },
+      });
     }
     if (url.pathname.startsWith("/storage/v1/object/qa/")) {
       const path = url.pathname.slice("/storage/v1/object/qa/".length);
