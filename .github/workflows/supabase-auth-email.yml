@@ -44,37 +44,6 @@ jobs:
             sleep 10
           done
           exit 1
-      - name: Rimuovi i dati del primo collaudo isolato
-        env:
-          PGPASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
-          PGHOST: ${{ vars.SUPABASE_POOLER_HOST }}
-          PGUSER: postgres.${{ vars.SUPABASE_PROJECT_REF }}
-          PGPORT: '5432'
-          PGDATABASE: postgres
-          PGSSLMODE: verify-full
-          PGCONNECT_TIMEOUT: '10'
-          SUPABASE_DB_CA_PEM: ${{ vars.SUPABASE_DB_CA_PEM }}
-        shell: bash
-        run: |
-          set -euo pipefail
-          umask 077
-          scratch="$(mktemp -d)"
-          trap 'rm -rf "$scratch"' EXIT
-          if [[ -n "$SUPABASE_DB_CA_PEM" ]]; then
-            printf '%s\n' "$SUPABASE_DB_CA_PEM" > "$scratch/ca"
-          else
-            curl --proto '=https' --fail --silent --show-error --max-time 15 \
-              https://supabase-downloads.s3-ap-southeast-1.amazonaws.com/prod/ssl/prod-ca-2021.crt > "$scratch/ca"
-          fi
-          export PGSSLROOTCERT="$scratch/roots"
-          cat /etc/ssl/certs/ca-certificates.crt "$scratch/ca" > "$PGSSLROOTCERT"
-          if ! psql -XqAt --no-password --file=scripts/auth-email/recover-fixture.sql > "$scratch/result" 2> "$scratch/error"; then
-            code="$(sed -nE 's/^.*ERROR:  *([0-9A-Z]{5}):?.*$/\1/p' "$scratch/error" | head -1)"
-            echo "::error::Ripristino fixture isolata interrotto (SQLSTATE ${code:-assente})."
-            exit 1
-          fi
-          grep -F '::notice::Ripristino fixture 46531659988:' "$scratch/result"
-
       - name: Ispeziona e aggiorna solo i modelli Confirm sign up e Magic Link
         id: templates
         continue-on-error: true
