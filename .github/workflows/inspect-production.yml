@@ -46,5 +46,11 @@ jobs:
                   status=error.code; location=error.headers.get('Location','')
               result=urlsplit(location)
               error_code=parse_qs(result.fragment).get('error_code',['assente'])[0]
-              print(f'::notice::Redirect {label}: HTTP {status}, destinazione richiesta={location.split("#",1)[0]==target}, dominio Sottolalbero={result.netloc==urlsplit(origin).netloc}, codice={error_code if error_code=="otp_expired" else "altro"}.')
+              wanted=urlsplit(target)
+              print(f'::notice::Redirect {label}: HTTP {status}, schema={result.scheme}, root={not result.path or result.path=="/"}, percorso previsto={result.path==wanted.path}, invito mantenuto={parse_qs(result.query).get("invito")==["CODICEQA"]}, dominio Sottolalbero={result.netloc==urlsplit(origin).netloc}, codice={error_code if error_code=="otp_expired" else "altro"}.')
+          try:
+              with urlopen('https://api.mail.tm/domains',timeout=8) as response:
+                  print('::notice::API casella privata di prova disponibile:', response.status==200)
+          except OSError:
+              print('::notice::API casella privata di prova non raggiungibile.')
           PY
