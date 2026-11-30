@@ -1,4 +1,4 @@
-name: Diagnostica risposte pubbliche PWA
+name: Verifica redirect Supabase in produzione
 on:
   push:
     branches: [diagnosi/vercel-foto]
@@ -9,28 +9,42 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 2
     steps:
-      - name: Leggi solo intestazioni pubbliche ed esiti di verifica
+      - name: Prova solo redirect pubblici con un token volutamente inesistente
+        shell: bash
         run: |
           python3 - <<'PY'
-          from hashlib import sha256
-          from urllib.request import urlopen, Request
-          from urllib.parse import urlencode
-          import json, time
+          from html.parser import HTMLParser
+          from urllib.error import HTTPError
+          from urllib.parse import urljoin, urlsplit, urlencode, parse_qs
+          from urllib.request import HTTPRedirectHandler, build_opener, urlopen
+          from secrets import token_hex
+          import re
 
-          root = 'https://secret-santa-navy-gamma.vercel.app/'
-          revision = 'f22982e51e6824633ee26eb0fa8de0f868b95330'
-          routes = {
-            'gruppo': 'gruppo=00000000-0000-4000-8000-000000000001',
-            'lista': 'vista=gruppi',
-          }
-          for label,query in routes.items():
-              for suffix in ('release='+revision, 'probe='+str(time.time_ns())):
-                  with urlopen(Request(root+'?'+query+'&'+suffix,headers={'Cache-Control':'no-cache'}),timeout=10) as response:
-                      body = response.read().decode()
-                      headers = response.headers
-                      print(f'::notice::{label} {suffix.split("=")[0]}: HTTP {response.status}, SHA={headers.get("x-sottolalbero-revision")}, caricamento={"Stiamo ritrovando la tua sessione." in body}, gruppo visibile={chr(34)+"group-hero"+chr(34) in body}, robots={headers.get("x-robots-tag")}, referrer={headers.get("referrer-policy")}')
-          for file in ('manifest.webmanifest', 'sw.js', 'offline.html', 'pwa/avvio-1170x2532.png'):
-              with urlopen(Request(root+file, headers={'Cache-Control':'no-cache'}),timeout=10) as response:
-                  body = response.read()
-                  print(f'::notice::{file}: HTTP {response.status}, tipo={response.headers.get("content-type")}, cache={response.headers.get("cache-control")}, worker revisione corretta={revision.encode() in body if file=="sw.js" else "n/a"}')
+          origin='https://secret-santa-navy-gamma.vercel.app'
+          class Scripts(HTMLParser):
+              def __init__(self): super().__init__(); self.files=set()
+              def handle_starttag(self,tag,attrs):
+                  src=dict(attrs).get('src','')
+                  if tag=='script' and src.startswith('/_next/static/'):
+                      self.files.add(urljoin(origin, src))
+          parser=Scripts()
+          parser.feed(urlopen(origin,timeout=12).read().decode())
+          refs=set()
+          for path in parser.files:
+              refs.update(re.findall(r'https://([a-z0-9]{20})\.supabase\.co\b',urlopen(path,timeout=10).read().decode(errors='replace')))
+          if len(refs)!=1: raise SystemExit('Backend pubblico non univoco')
+          backend='https://'+refs.pop()+'.supabase.co/auth/v1/verify'
+          class NoRedirect(HTTPRedirectHandler):
+              def redirect_request(self,*args,**kwargs): return None
+          opener=build_opener(NoRedirect())
+          for label,target in [('query',origin+'/?invito=CODICEQA'),('percorso',origin+'/accesso/invito/CODICEQA'),('origine estranea','https://example.invalid/callback')]:
+              url=backend+'?'+urlencode({'token':token_hex(28),'type':'magiclink','redirect_to':target})
+              try:
+                  with opener.open(url,timeout=10) as response:
+                      status=response.status; location=response.headers.get('Location','')
+              except HTTPError as error:
+                  status=error.code; location=error.headers.get('Location','')
+              result=urlsplit(location)
+              error_code=parse_qs(result.fragment).get('error_code',['assente'])[0]
+              print(f'::notice::Redirect {label}: HTTP {status}, destinazione richiesta={location.split("#",1)[0]==target}, dominio Sottolalbero={result.netloc==urlsplit(origin).netloc}, codice={error_code if error_code=="otp_expired" else "altro"}.')
           PY
