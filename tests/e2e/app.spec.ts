@@ -205,7 +205,7 @@ test("ritaglio di una foto ad alta risoluzione con tocco e pinch", async ({
     .toEqual({ size: 512, jpeg: true });
 });
 
-test("le lucine si animano separatamente e rispettano il movimento ridotto", async ({
+test("lucine indipendenti, catene sincronizzate e movimento ridotto", async ({
   page,
 }) => {
   await page.goto("/");
@@ -216,14 +216,26 @@ test("le lucine si animano separatamente e rispettano il movimento ridotto", asy
     const visible = Array.from(
       node.querySelectorAll<HTMLElement>(".tree-bulb"),
     ).filter((element) => getComputedStyle(element).display !== "none");
+    const freeBulbs = visible.filter((element) => !element.dataset.chain);
+    const chains = ["crown", "middle", "lower"].map((name) =>
+      visible
+        .filter((element) => element.dataset.chain === name)
+        .map((element) => {
+          const { animationDuration, animationDelay } = getComputedStyle(element);
+          return `${animationDuration} ${animationDelay}`;
+        }),
+    );
+    const flakes = Array.from(node.querySelectorAll(".scene-snow i"));
     return {
       count: visible.length,
+      independent: freeBulbs.length,
       periods: new Set(
-        visible.map((element) => getComputedStyle(element).animationDuration),
+        freeBulbs.map((element) => getComputedStyle(element).animationDuration),
       ).size,
       phases: new Set(
-        visible.map((element) => getComputedStyle(element).animationDelay),
+        freeBulbs.map((element) => getComputedStyle(element).animationDelay),
       ).size,
+      chains,
       colors: new Set(
         visible.map((element) => element.style.getPropertyValue("--bulb-hue")),
       ).size,
@@ -234,25 +246,139 @@ test("le lucine si animano separatamente e rispettano il movimento ridotto", asy
       ).size,
       image: getComputedStyle(node.querySelector("img")!).animationName,
       star: getComputedStyle(node.querySelector(".tree-star")!).animationName,
-      snow: getComputedStyle(node.querySelector(".scene-snow i")!)
-        .animationName,
+      snow: getComputedStyle(flakes[0]).animationName,
+      snowSizes: new Set(flakes.map((flake) => getComputedStyle(flake).width)).size,
+      snowSpeeds: new Set(
+        flakes.map((flake) => getComputedStyle(flake).animationDuration),
+      ).size,
     };
   });
   expect(normal.count).toBeGreaterThanOrEqual(18);
   expect(normal.count).toBeLessThan(30);
-  expect(normal.periods).toBe(normal.count);
-  expect(normal.phases).toBe(normal.count);
+  expect(normal.periods).toBe(normal.independent);
+  expect(normal.phases).toBe(normal.independent);
+  for (const chain of normal.chains) {
+    expect(chain).toHaveLength(3);
+    expect(new Set(chain).size).toBe(1);
+  }
+  expect(new Set(normal.chains.map(([timing]) => timing)).size).toBe(3);
   expect(normal.colors).toBeGreaterThan(4);
   expect(normal.intensities).toBeGreaterThan(4);
   expect(normal.image).toBe("none");
   expect(normal.snow).toBe("sift");
+  expect(normal.snowSizes).toBe(5);
+  expect(normal.snowSpeeds).toBeGreaterThan(4);
   expect(normal.star).toBe("tree-star-glow");
 
   await page.emulateMedia({ reducedMotion: "reduce" });
   await expect(bulbs.first()).toHaveCSS("animation-name", "none");
   await expect(scene.locator(".tree-star")).toHaveCSS("animation-name", "none");
+  await expect(scene.locator(".scene-snow i").first()).toHaveCSS(
+    "animation-name",
+    "none",
+  );
   await expect(scene.locator("picture img")).toHaveCSS(
     "animation-name",
     "none",
   );
+});
+
+test("su mobile i fotogrammi mostrano accensione e neve, con pausa fuori schermo", async ({
+  page,
+}, info) => {
+  test.skip(info.project.name !== "android", "One comparison at the Galaxy viewport");
+  await page.setViewportSize({ width: 412, height: 891 });
+  await page.goto("/");
+  const scene = page.locator(".hero-scene");
+  const bulb = scene.locator(".tree-bulb").first();
+  const flake = scene.locator(".scene-snow i").first();
+  await expect(scene).toHaveAttribute("data-paused", "false");
+  await expect(bulb).toHaveCSS("animation-play-state", "running");
+  await scene.locator("img").evaluate((image: HTMLImageElement) => image.decode());
+
+  const centers = await scene.evaluate((node) => {
+    const sceneBounds = node.getBoundingClientRect();
+    const button = document.querySelector(".scene-actions")!.getBoundingClientRect();
+    return Array.from(node.querySelectorAll(".tree-bulb"), (light) => {
+      const bounds = light.getBoundingClientRect();
+      return {
+        x: Math.round(bounds.left + bounds.width / 2 - sceneBounds.left),
+        y: Math.round(bounds.top + bounds.height / 2 - sceneBounds.top),
+        inView:
+          bounds.width > 0 &&
+          bounds.top >= sceneBounds.top &&
+          bounds.bottom < button.top,
+      };
+    }).filter(({ inView }) => inView);
+  });
+  expect(centers.length).toBeGreaterThanOrEqual(13);
+
+  const frames: string[] = [];
+  for (let index = 0; index < 6; index++) {
+    const png = await scene.screenshot({
+      path: info.outputPath(`scena-${index}.png`),
+      scale: "css",
+    });
+    frames.push(`data:image/png;base64,${png.toString("base64")}`);
+    // Let the live timelines advance between screenshots.
+    if (index < 5) await page.waitForTimeout(1000);
+  }
+
+  const contrast = await page.evaluate(async ({ frames, centers }) => {
+    const canvas = document.createElement("canvas");
+    const context = canvas.getContext("2d", { willReadFrequently: true })!;
+    const images: ImageData[] = [];
+    for (const frame of frames) {
+      const image = await createImageBitmap(await (await fetch(frame)).blob());
+      canvas.width = image.width;
+      canvas.height = image.height;
+      context.drawImage(image, 0, 0);
+      images.push(context.getImageData(0, 0, canvas.width, canvas.height));
+      image.close();
+    }
+    function luminance(image: ImageData, x: number, y: number) {
+      const index = (y * image.width + x) * 4;
+      const pixels = image.data;
+      return (
+        0.2126 * pixels[index] +
+        0.7152 * pixels[index + 1] +
+        0.0722 * pixels[index + 2]
+      );
+    }
+    const cyclingBulbs = centers.filter(({ x, y }) => {
+      const samples = images.map((frame) => {
+        let total = 0;
+        for (let dy = -1; dy <= 1; dy++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            total += luminance(frame, x + dx, y + dy);
+          }
+        }
+        return total / 9;
+      });
+      return Math.max(...samples) - Math.min(...samples) > 120;
+    }).length;
+    let movingSnowPixels = 0;
+    for (let y = 30; y < 265; y++) {
+      for (let x = 12; x < 107; x++) {
+        const samples = images.map((frame) => luminance(frame, x, y));
+        if (Math.max(...samples) - Math.min(...samples) > 55) movingSnowPixels++;
+      }
+    }
+    return { cyclingBulbs, movingSnowPixels };
+  }, { frames, centers });
+  await info.attach("Contrasto dei fotogrammi", {
+    body: JSON.stringify(contrast),
+    contentType: "application/json",
+  });
+  expect(contrast.cyclingBulbs).toBeGreaterThanOrEqual(12);
+  expect(contrast.movingSnowPixels).toBeGreaterThanOrEqual(50);
+
+  await page.evaluate(() =>
+    window.scrollTo({ top: document.body.scrollHeight, behavior: "instant" }),
+  );
+  await expect(scene).toHaveAttribute("data-paused", "true");
+  await expect(bulb).toHaveCSS("animation-play-state", "paused");
+  await expect(flake).toHaveCSS("animation-play-state", "paused");
+  await page.evaluate(() => window.scrollTo({ top: 0, behavior: "instant" }));
+  await expect(bulb).toHaveCSS("animation-play-state", "running");
 });

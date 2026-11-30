@@ -14,61 +14,76 @@ import {
 } from "lucide-react";
 import { useEffect, useRef, useState, type CSSProperties } from "react";
 
-// Positions follow the original illustration. The mobile asset is a crop of it.
-const lights = [
-  [62, 17, 42],
+const chains = {
+  crown: [6.8, -2.6],
+  middle: [8.2, -6.6],
+  lower: [9.4, -1.1],
+} as const;
+
+// Coordinates in the original artwork. An optional chain shares one timing.
+const lights = ([
+  [62, 17, 42, "crown"],
   [60, 24, 14],
-  [64, 25, 35],
-  [58, 31, 53],
+  [65, 24, 35],
+  [58, 31, 49, "crown"],
   [64, 34, 8],
   [61, 42, 48],
-  [56, 38, 162],
+  [55, 38, 162, "crown"],
   [67, 37, 31],
-  [54, 47, 43],
-  [61, 51, 12],
-  [66, 46, 53],
+  [53, 46, 43, "middle"],
+  [61, 50, 12],
+  [66, 46, 50, "middle"],
   [71, 48, 43],
   [52, 55, 20],
-  [57, 58, 153],
-  [64, 59, 32],
-  [72, 57, 47],
-  [51, 66, 45],
-  [59, 65, 8],
-  [68, 68, 40],
-  [74, 71, 160],
-  [49, 75, 32],
-  [56, 72, 49],
+  [57, 55, 158, "middle"],
+  [64, 58, 32, "lower"],
+  [72, 56, 3],
+  [51, 65, 45],
+  [59, 64, 11, "lower"],
+  [68, 67, 41, "lower"],
+  [74, 68, 162],
+  [49, 73, 32],
+  [55, 70, 53],
   [60, 78, 14],
-  [67, 78, 46],
-  [76, 77, 32],
+  [67, 77, 46],
+  [76, 74, 32],
   [54, 79, 43],
-  [71, 82, 52],
-].map(([x, y, hue], i) => ({
-  x,
-  y,
-  hue,
-  mobileX: (x * 15.36 - 450) / 9.72,
-  duration: 6 + ((i * 11) % 29) * 0.24,
-  delay: -((i * 1.73) % 9.3),
-  diameter: 15 + ((i * 7) % 12),
-  intensity: (68 + ((i * 7) % 17) * 2) / 100,
-  sparkle: i === 5 || i === 8 || i === 18 || i === 24,
-  extra: [2, 4, 9, 12, 17, 21, 23, 26].includes(i),
-}));
+  [71, 80, 52],
+] as const).map(([x, y, hue, chain], i) => {
+  const duration = 4.8 + ((i * 11) % 29) * 0.15;
+  const timing = chain ? chains[chain] : [duration, -((i * 0.39) % 1) * duration];
+  return {
+    x,
+    y,
+    hue,
+    chain,
+    duration: timing[0],
+    delay: timing[1],
+    diameter: 29 + ((i * 7) % 17),
+    intensity: (79 + ((i * 7) % 12) * 2) / 100,
+    sparkle: i === 5 || i === 8 || i === 18,
+    extra: [4, 12, 22, 23, 25, 26].includes(i),
+  };
+});
 
-function treePosition(x: number, y: number, mobileX: number) {
+function treePosition(x: number, y: number) {
   return {
     "--tree-x": `${x}%`,
     "--tree-y": `${y}%`,
-    "--tree-mobile-x": `${mobileX}%`,
+    // The 972 px mobile crop starts at x=450 in the 1536 px artwork.
+    "--tree-mobile-x": `${(x * 15.36 - 450) / 9.72}%`,
   } as CSSProperties;
 }
 
-const snow = Array.from({ length: 20 }, (_, i) => ({
+const snow = Array.from({ length: 32 }, (_, i) => ({
   x: (i * 37 + 8) % 100,
-  y: (i * 19 + 4) % 96,
-  duration: 10 + ((i * 43) % 13),
-  delay: -(i * 2.9),
+  y: (i * 23 + 4) % 108 - 12,
+  size: [2, 3, 4, 2.5, 5][i % 5],
+  opacity: (56 + ((i * 17) % 40)) / 100,
+  drift: (i * 29) % 63 - 22,
+  fall: 115 + (i * 37) % 135,
+  duration: 8 + ((i * 43) % 13),
+  delay: -(i * 1.91),
 }));
 
 const steps = [
@@ -118,9 +133,6 @@ export function Landing({
     if (!node || !("IntersectionObserver" in window)) return;
     const observer = new IntersectionObserver(
       ([entry]) => setSceneVisible(entry.isIntersecting),
-      {
-        rootMargin: "80px",
-      },
     );
     observer.observe(node);
     return () => observer.disconnect();
@@ -148,9 +160,10 @@ export function Landing({
               <i
                 key={i}
                 className={`tree-bulb${light.sparkle ? " tree-bulb--sparkle" : ""}${light.extra ? " tree-bulb--extra" : ""}`}
+                data-chain={light.chain}
                 style={
                   {
-                    ...treePosition(light.x, light.y, light.mobileX),
+                    ...treePosition(light.x, light.y),
                     "--bulb-hue": light.hue,
                     "--bulb-size": `${light.diameter}px`,
                     "--bulb-intensity": light.intensity,
@@ -162,7 +175,7 @@ export function Landing({
             ))}
             <i
               className="tree-star"
-              style={treePosition(62.3, 7.8, (62.3 * 15.36 - 450) / 9.72)}
+              style={treePosition(62.3, 7.8)}
             />
           </div>
           <i className="shooting-star" aria-hidden />
@@ -170,12 +183,18 @@ export function Landing({
             {snow.map((flake, i) => (
               <i
                 key={i}
-                style={{
-                  left: `${flake.x}%`,
-                  top: `${flake.y}%`,
-                  animationDuration: `${flake.duration}s`,
-                  animationDelay: `${flake.delay}s`,
-                }}
+                style={
+                  {
+                    left: `${flake.x}%`,
+                    top: `${flake.y}%`,
+                    "--flake-size": `${flake.size}px`,
+                    "--flake-opacity": flake.opacity,
+                    "--flake-drift": `${flake.drift}px`,
+                    "--flake-fall": `${flake.fall}px`,
+                    animationDuration: `${flake.duration}s`,
+                    animationDelay: `${flake.delay}s`,
+                  } as CSSProperties
+                }
               />
             ))}
           </div>

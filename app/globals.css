@@ -190,6 +190,7 @@ small {
   content: "";
   position: absolute;
   inset: 0;
+  z-index: 0;
   pointer-events: none;
   background:
     linear-gradient(
@@ -345,12 +346,14 @@ small {
 }
 .tree-light {
   z-index: 1;
-  --light-peak: 0.82;
-  --light-idle: 0.025;
+  --light-peak: 0.96;
+  --light-idle: 0;
+  --light-size: 1;
 }
 .tree-light--lit {
   --light-peak: 1;
-  --light-idle: 0.12;
+  --light-idle: 0.035;
+  --light-size: 1.19;
 }
 /* Match object-fit: cover so the glows stay on the branches at any ratio. */
 @supports (width: 1cqw) {
@@ -371,14 +374,15 @@ small {
   border-radius: 50%;
 }
 .tree-bulb {
-  width: var(--bulb-size);
-  height: var(--bulb-size);
+  width: calc(var(--bulb-size) * var(--light-size));
+  aspect-ratio: 1;
   background: radial-gradient(
     circle,
-    #fff9db 0 8%,
-    hsl(var(--bulb-hue) 98% 76% / 0.98) 15%,
-    hsl(var(--bulb-hue) 95% 57% / 0.51) 28%,
-    hsl(var(--bulb-hue) 96% 56% / 0.18) 48%,
+    #fff9e1 0 9%,
+    hsl(var(--bulb-hue) 100% 78%) 14%,
+    hsl(var(--bulb-hue) 98% 58% / 0.83) 23%,
+    hsl(var(--bulb-hue) 96% 53% / 0.46) 41%,
+    hsl(var(--bulb-hue) 93% 51% / 0.17) 58%,
     transparent 71%
   );
   opacity: calc(0.48 * var(--bulb-intensity));
@@ -415,22 +419,14 @@ small {
 }
 @keyframes tree-twinkle {
   0%,
+  16%,
+  81%,
   100% {
     opacity: var(--light-idle);
-    transform: scale(0.8);
   }
-  18% {
-    opacity: 0.32;
-    transform: scale(0.97);
-  }
-  40%,
-  57% {
+  34%,
+  56% {
     opacity: calc(var(--light-peak) * var(--bulb-intensity));
-    transform: scale(1.12);
-  }
-  76% {
-    opacity: 0.21;
-    transform: scale(0.92);
   }
 }
 @keyframes tree-star-glow {
@@ -448,31 +444,30 @@ small {
 .hero-scene[data-paused="true"] .shooting-star {
   animation-play-state: paused;
 }
+.scene-snow {
+  z-index: 2;
+}
 .scene-snow i {
   position: absolute;
-  width: 3px;
-  height: 3px;
+  width: var(--flake-size);
+  aspect-ratio: 1;
   border-radius: 50%;
-  background: #f9f1de;
+  background: radial-gradient(circle, #fff9ea 26%, #f8efde83 57%, transparent 72%);
   opacity: 0.25;
   animation: sift 14s linear infinite;
-}
-.scene-snow i:nth-child(3n) {
-  width: 5px;
-  height: 5px;
-  filter: blur(1.2px);
 }
 @keyframes sift {
   0% {
     opacity: 0;
-    transform: translate(-16px, -30px);
+    transform: translate(-12px, -45px);
   }
-  34% {
-    opacity: 0.55;
+  14%,
+  76% {
+    opacity: var(--flake-opacity);
   }
   100% {
     opacity: 0;
-    transform: translate(38px, 98px);
+    transform: translate(var(--flake-drift), var(--flake-fall));
   }
 }
 
@@ -1407,13 +1402,11 @@ textarea {
     min-height: 45px;
   }
   .hero-scene {
+    --tree-aspect: 0.9486166;
+    --tree-offset-y: 22%;
     top: auto;
     left: 0;
     height: clamp(330px, 85vw, 485px);
-  }
-  .hero-scene {
-    --tree-aspect: 0.9486166;
-    --tree-offset-y: 22%;
   }
   .hero-scene::after {
     background: linear-gradient(
@@ -1436,10 +1429,6 @@ textarea {
   }
   .tree-bulb--extra {
     display: none;
-  }
-  .tree-bulb {
-    width: calc(var(--bulb-size) * 0.82);
-    height: calc(var(--bulb-size) * 0.82);
   }
   .section-heading {
     margin-bottom: 1.1rem;
@@ -1542,7 +1531,8 @@ textarea {
     opacity: calc(0.72 * var(--bulb-intensity, 1));
   }
   .scene-snow i {
-    opacity: 0.3;
+    animation: none !important;
+    opacity: 0.36;
   }
 }
 .shooting-star {
