@@ -1,5 +1,10 @@
 import type { NextConfig } from "next";
 
+const gitRevision = process.env.VERCEL_GIT_COMMIT_SHA ?? "";
+const revisionHeader = /^[a-f0-9]{40}$/i.test(gitRevision)
+  ? [{ key: "X-Sottolalbero-Revision", value: gitRevision }]
+  : [];
+
 const config: NextConfig = {
   allowedDevOrigins: ["127.0.0.1"],
   async headers() {
@@ -7,6 +12,7 @@ const config: NextConfig = {
       {
         source: "/(.*)",
         headers: [
+          ...revisionHeader,
           { key: "X-Content-Type-Options", value: "nosniff" },
           { key: "Referrer-Policy", value: "strict-origin-when-cross-origin" },
           { key: "X-Frame-Options", value: "DENY" },

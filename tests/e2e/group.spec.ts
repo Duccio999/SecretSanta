@@ -100,11 +100,73 @@ test("sei partecipanti con PostgreSQL isolato e callback email simulato", async 
       .click();
     const image = await guest.screenshot();
     await guest
-      .getByLabel("Scegli dalla galleria")
+      .getByLabel("File dalla galleria")
       .setInputFiles({ name: "qa.png", mimeType: "image/png", buffer: image });
     await guest.getByLabel("Zoom").fill("1.8");
+    let uploads = 0;
+    guest.on("request", (request) => {
+      if (
+        request.method() === "POST" &&
+        new URL(request.url()).pathname.startsWith(
+          "/storage/v1/object/avatars/",
+        )
+      )
+        uploads++;
+    });
+    await guest.route(
+      "**/rest/v1/rpc/set_photo",
+      (route) =>
+        route.fulfill({
+          status: 400,
+          json: {
+            code: "42702",
+            message: "column reference event_id is ambiguous",
+          },
+        }),
+      { times: 1 },
+    );
     await guest.getByRole("button", { name: "Salva la foto" }).click();
+    await expect(
+      guest.getByRole("alert").filter({ hasText: "La foto è stata caricata" }),
+    ).toBeVisible();
+    await expect(
+      guest.getByText("column reference event_id is ambiguous"),
+    ).toHaveCount(0);
+    expect(uploads).toBe(1);
+
+    await guest.route(
+      "**/storage/v1/object/sign/avatars/*/*",
+      (route) =>
+        route.fulfill({
+          status: 403,
+          json: { statusCode: "403", message: "Signing unavailable" },
+        }),
+      { times: 1 },
+    );
+    await guest
+      .getByRole("button", { name: "Riprova il collegamento" })
+      .click();
+    await expect(
+      guest.getByRole("alert").filter({ hasText: "La foto è collegata" }),
+    ).toBeVisible();
+    expect(uploads).toBe(1);
+    await guest.getByRole("button", { name: "Riprova l’anteprima" }).click();
     await expect(guest.locator(".member img")).toBeVisible();
+    expect(uploads).toBe(1);
+
+    await guest
+      .getByRole("button", { name: "Scegli o scatta la tua foto" })
+      .click();
+    await guest
+      .getByLabel("File dalla galleria")
+      .setInputFiles({ name: "qa.png", mimeType: "image/png", buffer: image });
+    await guest.getByLabel("Zoom").fill("2.5");
+    await guest.getByRole("button", { name: "Salva la foto" }).click();
+    await expect(
+      guest.getByRole("heading", { name: "La tua foto." }),
+    ).toHaveCount(0);
+    expect(uploads).toBe(2);
+    expect(photos.size).toBe(1);
     await expect
       .poll(
         () =>

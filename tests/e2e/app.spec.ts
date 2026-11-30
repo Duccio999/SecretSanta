@@ -98,13 +98,11 @@ test("foto, ritaglio e modalità movimento ridotto", async ({ page }) => {
     .getByRole("button", { name: "Scegli o scatta la tua foto" })
     .click();
   const photo = await page.screenshot();
-  await page
-    .getByLabel("Scegli dalla galleria")
-    .setInputFiles({
-      name: "avatar.png",
-      mimeType: "image/png",
-      buffer: photo,
-    });
+  await page.getByLabel("File dalla galleria").setInputFiles({
+    name: "avatar.png",
+    mimeType: "image/png",
+    buffer: photo,
+  });
   await expect(
     page.getByRole("img", { name: "Anteprima del ritaglio" }),
   ).toBeVisible();
@@ -119,4 +117,83 @@ test("foto, ritaglio e modalità movimento ridotto", async ({ page }) => {
   await expect(page.locator(".recipient")).toContainText("Giulia", {
     timeout: 1200,
   });
+});
+
+test("ritaglio di una foto ad alta risoluzione con tocco e pinch", async ({
+  page,
+  context,
+}) => {
+  await page.goto("/");
+  await page
+    .getByRole("button", { name: "Apri il regalo dimostrativo" })
+    .click();
+  await page
+    .getByRole("button", { name: "Scegli o scatta la tua foto" })
+    .click();
+  const photo = await page.evaluate(() => {
+    const source = document.createElement("canvas");
+    source.width = 4200;
+    source.height = 2800;
+    const ctx = source.getContext("2d")!;
+    ctx.fillStyle = "#913846";
+    ctx.fillRect(0, 0, 2100, 2800);
+    ctx.fillStyle = "#335e4d";
+    ctx.fillRect(2100, 0, 2100, 2800);
+    return source.toDataURL("image/jpeg").split(",")[1];
+  });
+  const picker = page.getByRole("button", { name: "Scegli dalla galleria" });
+  const [chooser] = await Promise.all([
+    page.waitForEvent("filechooser"),
+    picker.click(),
+  ]);
+  await chooser.setFiles({
+    name: "grande.jpg",
+    mimeType: "image/jpeg",
+    buffer: Buffer.from(photo, "base64"),
+  });
+
+  const preview = page.getByRole("img", { name: "Anteprima del ritaglio" });
+  await expect(preview).toBeVisible();
+  const box = (await preview.boundingBox())!;
+  const center = { x: box.x + box.width / 2, y: box.y + box.height / 2 };
+  const input = await context.newCDPSession(page);
+  const touch = (
+    type: "touchStart" | "touchMove" | "touchEnd",
+    offsets: number[],
+  ) =>
+    input.send("Input.dispatchTouchEvent", {
+      type,
+      touchPoints: offsets.map((offset, id) => ({
+        id,
+        x: center.x + offset,
+        y: center.y,
+      })),
+    });
+
+  await touch("touchStart", [-20, 20]);
+  await touch("touchMove", [-55, 55]);
+  await touch("touchEnd", []);
+  await expect
+    .poll(async () => Number(await page.getByLabel("Zoom").inputValue()))
+    .toBeGreaterThan(1.5);
+
+  const horizontal = page.getByLabel("Posizione orizzontale");
+  const before = Number(await horizontal.inputValue());
+  await touch("touchStart", [0]);
+  await touch("touchMove", [34]);
+  await touch("touchEnd", []);
+  await expect
+    .poll(async () => Number(await horizontal.inputValue()))
+    .toBeLessThan(before);
+  await page.getByRole("button", { name: "Salva la foto" }).click();
+  const avatar = page.locator(".member img");
+  await expect(avatar).toBeVisible();
+  await expect
+    .poll(() =>
+      avatar.evaluate((image: HTMLImageElement) => ({
+        size: image.naturalWidth,
+        jpeg: image.src.startsWith("data:image/jpeg;base64,"),
+      })),
+    )
+    .toEqual({ size: 512, jpeg: true });
 });

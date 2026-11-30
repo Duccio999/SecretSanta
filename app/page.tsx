@@ -17,6 +17,12 @@ import {
 } from "lucide-react";
 import { motion, AnimatePresence, useReducedMotion } from "motion/react";
 import Photo from "./photo";
+import {
+  AvatarError,
+  avatarBucket,
+  saveAvatar,
+  signedAvatarSeconds,
+} from "@/lib/avatar";
 import AuthAccess from "./auth-access";
 import { Brand, Landing } from "./scene";
 import { GiftReveal, unwrapDuration, type Recipient } from "./gift-reveal";
@@ -286,8 +292,8 @@ export default function Home() {
         });
         if (missing.length) {
           const { data } = await client.storage
-            .from("avatars")
-            .createSignedUrls(missing, 600);
+            .from(avatarBucket)
+            .createSignedUrls(missing, signedAvatarSeconds);
           if (!stillCurrent()) return;
           data?.forEach(({ path, signedUrl }) => {
             if (path && signedUrl)
@@ -609,8 +615,8 @@ export default function Home() {
     if (!data) throw Error("Il destinatario non è ancora disponibile.");
     if (data.photo_path) {
       const { data: url } = await supabase!.storage
-        .from("avatars")
-        .createSignedUrl(data.photo_path, 600);
+        .from(avatarBucket)
+        .createSignedUrl(data.photo_path, signedAvatarSeconds);
       data.photo_url = url?.signedUrl;
     }
     return data;
@@ -1252,38 +1258,62 @@ export default function Home() {
               </>
             ) : modal === "photo" ? (
               <Photo
-                onSave={async (blob, preview) => {
+                onSave={async (draft, progress) => {
                   if (isDemo) {
-                    setMembers(
-                      members.map((m) =>
-                        m.name === "Tu" ? { ...m, photo_url: preview } : m,
+                    setMembers((items) =>
+                      items.map((member) =>
+                        member.name === "Tu"
+                          ? { ...member, photo_url: draft.preview }
+                          : member,
                       ),
                     );
                     setModal("");
                     return;
                   }
-                  const path = `${event.id}/${uid}.jpg`;
-                  const { error: uploadError } = await supabase!.storage
-                    .from("avatars")
-                    .upload(path, blob, {
-                      contentType: "image/jpeg",
-                      upsert: true,
+                  if (!supabase || !uid) {
+                    throw new AvatarError(
+                      "session",
+                      "Accedi di nuovo prima di salvare la foto.",
+                    );
+                  }
+                  if (operation.current.pending) {
+                    throw new AvatarError(
+                      "session",
+                      "Aspetta che l’operazione in corso finisca e riprova.",
+                    );
+                  }
+
+                  operation.current.pending = true;
+                  operation.current.revision += 1;
+                  try {
+                    const photo = await saveAvatar(
+                      supabase,
+                      event.id,
+                      uid,
+                      draft,
+                      progress,
+                    );
+                    if (activeScope.current !== resultScope) return;
+                    signedPhotos.current.set(photo.path, {
+                      url: photo.url,
+                      expires: Date.now() + 510000,
                     });
-                  if (uploadError) throw uploadError;
-                  const { error } = await supabase!.rpc("set_photo", {
-                    event_id: event.id,
-                  });
-                  if (error) throw error;
-                  setModal("");
-                  signedPhotos.current.delete(path);
-                  setMembers((items) =>
-                    items.map((member) =>
-                      member.user_id === uid
-                        ? { ...member, photo_url: preview }
-                        : member,
-                    ),
-                  );
-                  setNotice("Foto salvata.");
+                    setMembers((items) =>
+                      items.map((member) =>
+                        member.user_id === uid
+                          ? {
+                              ...member,
+                              photo_path: photo.path,
+                              photo_url: draft.preview,
+                            }
+                          : member,
+                      ),
+                    );
+                    setModal((current) => (current === "photo" ? "" : current));
+                    setNotice("Foto salvata.");
+                  } finally {
+                    operation.current.pending = false;
+                  }
                 }}
               />
             ) : modal === "settings" ? (
