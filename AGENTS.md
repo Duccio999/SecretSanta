@@ -20,3 +20,10 @@ This block is written and re-added by `next dev` — verify at `node_modules/nex
 - Mantieni autorizzazione e assegnazione nel database. I componenti visivi e il browser ricevono solo il risultato autorizzato per la sessione corrente. Usa nuove migrazioni additive per progetti Supabase già esistenti.
 - L’illustrazione natalizia è originale. I font self-hosted sono in `public/fonts` con le rispettive licenze. Rispetta `prefers-reduced-motion` nelle nuove animazioni.
 - Le chiavi `NEXT_PUBLIC_*` sono pubbliche e incluse nel bundle Next.js. Nessuna chiave privilegiata va nel frontend, nel repository o nelle schermate.
+
+### Migrazioni automatiche Supabase
+
+- Usa l’ambiente GitHub `production-db` limitato a `main` e al progetto SecretSanta. La procedura iniziale e i controlli sono in [docs/migrazioni-supabase.md](docs/migrazioni-supabase.md). Mantieni la password DB in un environment secret, mai in chat, Vercel o nel repository.
+- Usa **Migrazioni Supabase SecretSanta** per ispezionare la produzione e applicare le sole revisioni già collaudate. Verifica l’esito effettivo, non inferire l’esecuzione dal push. Un workflow senza connessione è saltato. Un controllo in sola lettura non applica SQL.
+- Se SQL Editor e registro CLI divergono, verifica lo schema reale. Non rieseguire le migrazioni storiche sul database popolato e non riparare il registro per supposizione. Ogni nuova revisione automatica richiede un hash controllato e verifiche esplicite prima e dopo. Ferma le alterazioni distruttive in attesa di approvazione.
+- Per nuove dipendenze di schema, invia prima la migrazione compatibile, attendi il controllo positivo, poi invia la modifica applicativa. Conserva invariati RLS, autorizzazioni e dati esistenti.

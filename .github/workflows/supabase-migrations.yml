@@ -1,0 +1,92 @@
+name: Migrazioni Supabase SecretSanta
+on:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/supabase-migrations.yml
+      - scripts/migrations/**
+      - supabase/migrations/**
+      - docs/migrazioni-supabase.md
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: Modalità di esecuzione
+        default: check
+        type: choice
+        options: [check, apply]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: secretsanta-supabase-production
+  cancel-in-progress: false
+
+jobs:
+  migrations:
+    if: github.repository == 'Duccio999/SecretSanta' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    environment: production-db
+    env:
+      SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
+      SUPABASE_POOLER_HOST: ${{ vars.SUPABASE_POOLER_HOST }}
+    steps:
+      - name: Verifica attivazione
+        id: settings
+        env:
+          AUTO_MIGRATE: ${{ vars.SUPABASE_AUTO_MIGRATE }}
+          REQUESTED_MODE: ${{ inputs.mode }}
+        run: |
+          set -euo pipefail
+          if [[ -z "$SUPABASE_PROJECT_REF" || -z "$SUPABASE_POOLER_HOST" ]]; then
+            if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then
+              echo "::error::Completa l'ambiente GitHub production-db."
+              exit 1
+            fi
+            echo "::notice::Connessione Supabase non configurata; nessuna operazione sul database."
+            exit 0
+          fi
+          if [[ "$REQUESTED_MODE" == apply && "$AUTO_MIGRATE" != true ]]; then
+            echo "::error::Applica è disponibile solo con SUPABASE_AUTO_MIGRATE=true."
+            exit 1
+          fi
+          mode=check
+          if [[ "$AUTO_MIGRATE" == true && "$REQUESTED_MODE" != check ]]; then mode=apply; fi
+          echo "mode=$mode" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        if: steps.settings.outputs.mode != ''
+        with:
+          persist-credentials: false
+
+      - name: Verifica l'identità del progetto di produzione
+        if: steps.settings.outputs.mode != ''
+        run: python3 scripts/migrations/verify-target.py
+
+      - name: Verifica e applica soltanto le migrazioni approvate
+        if: steps.settings.outputs.mode != ''
+        env:
+          MODE: ${{ steps.settings.outputs.mode }}
+          PGPASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          SUPABASE_DB_CA_PEM: ${{ vars.SUPABASE_DB_CA_PEM }}
+          PGHOST: ${{ vars.SUPABASE_POOLER_HOST }}
+          PGUSER: postgres.${{ vars.SUPABASE_PROJECT_REF }}
+          PGPORT: "5432"
+          PGDATABASE: postgres
+          PGSSLMODE: verify-full
+          PGCONNECT_TIMEOUT: "10"
+        run: |
+          set -euo pipefail
+          if [[ -z "$PGPASSWORD" ]]; then
+            echo "::error::Manca il secret SUPABASE_DB_PASSWORD nell'ambiente production-db."
+            exit 1
+          fi
+          ca_dir="$(mktemp -d)"
+          trap 'rm -rf "$ca_dir"' EXIT
+          export PGSSLROOTCERT=/etc/ssl/certs/ca-certificates.crt
+          if [[ -n "$SUPABASE_DB_CA_PEM" ]]; then
+            export PGSSLROOTCERT="$ca_dir/supabase-ca.pem"
+            printf '%s\n' "$SUPABASE_DB_CA_PEM" > "$PGSSLROOTCERT"
+          fi
+          bash scripts/migrations/run.sh "$MODE"
