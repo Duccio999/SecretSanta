@@ -1,0 +1,239 @@
+name: Collaudo OTP PWA con WebKit e GoTrue
+on:
+  push:
+    branches: [diagnosi/otp-pwa]
+permissions:
+  contents: read
+jobs:
+  webkit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: http://127.0.0.1:3320
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: local-invite-fixture
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24
+      - run: npm ci --no-audit --no-fund
+      - run: npx playwright install --with-deps webkit
+      - run: npm run build
+      - name: Verifica le email e l’accesso nell’app standalone
+        shell: bash
+        run: |
+          set -euo pipefail
+          if curl -fsSL --max-time 8 https://webkit.org/blog/14787/webkit-features-in-safari-17-2/ -o "$RUNNER_TEMP/webkit-source"; then
+            python -c "from pathlib import Path; import re,sys; s=Path(sys.argv[1]).read_text(); p=[re.sub('<[^>]+>','',i).strip() for i in re.findall(r'<p[^>]*>.*?</p>',s,re.S) if 'localStorage' in i and 'cookie' in i]; print('::notice::' + ' '.join(p)[:800]) if p else None" "$RUNNER_TEMP/webkit-source"
+          fi
+          set -euo pipefail
+          network=santa-webkit-invite
+          mkdir -p "$RUNNER_TEMP/qa-email"
+          cp docs/email/accesso.html "$RUNNER_TEMP/qa-email/accesso.html"
+          chmod 755 "$RUNNER_TEMP/qa-email"
+          chmod 644 "$RUNNER_TEMP/qa-email/accesso.html"
+          docker network create "$network" >/dev/null
+          cleanup() {
+            docker rm -fv qa-gtk-auth qa-gtk-api qa-gtk-pg qa-gtk-inbox qa-gtk-template >/dev/null 2>&1 || true
+            docker network rm "$network" >/dev/null 2>&1 || true
+          }
+          trap cleanup EXIT
+          docker run -d --name qa-gtk-pg --network "$network" --network-alias database -e POSTGRES_PASSWORD=local-invite-fixture postgres:17 >/dev/null
+          docker run -d --name qa-gtk-inbox --network "$network" --network-alias inbox -p 127.0.0.1:3318:8025 axllent/mailpit:v1.26.1 >/dev/null
+          docker run -d --name qa-gtk-template --network "$network" --network-alias templates -v "$RUNNER_TEMP/qa-email":/usr/share/nginx/html:ro nginx:alpine >/dev/null
+          for attempt in {1..25}; do if docker exec qa-gtk-pg pg_isready -U postgres >/dev/null; then break; fi; sleep 1; done
+          docker exec qa-gtk-pg createdb -U postgres invite_auth_qa
+          docker exec qa-gtk-pg psql -Xq -U postgres -d invite_auth_qa -v ON_ERROR_STOP=1 -c 'create schema auth; alter role postgres in database invite_auth_qa set search_path = auth, public'
+          docker run -d --name qa-gtk-auth --network "$network" -p 127.0.0.1:3316:9999 \
+           -e GOTRUE_DB_DRIVER=postgres -e 'GOTRUE_DB_DATABASE_URL=postgres://postgres:local-invite-fixture@database:5432/invite_auth_qa?sslmode=disable' \
+           -e GOTRUE_JWT_DEFAULT_GROUP_NAME=authenticated -e GOTRUE_DB_NAMESPACE=auth -e GOTRUE_SITE_URL=http://127.0.0.1:3315 -e API_EXTERNAL_URL=http://127.0.0.1:3320 \
+           -e GOTRUE_API_HOST=0.0.0.0 -e GOTRUE_API_PORT=9999 -e GOTRUE_EXTERNAL_EMAIL_ENABLED=true -e GOTRUE_MAILER_AUTOCONFIRM=false \
+           -e GOTRUE_JWT_SECRET=local-invite-fixture-key-not-used-in-production \
+           -e GOTRUE_SMTP_HOST=inbox -e GOTRUE_SMTP_PORT=1025 -e GOTRUE_SMTP_ADMIN_EMAIL=qa-sender@example.test -e GOTRUE_SMTP_MAX_FREQUENCY=1s \
+           -e GOTRUE_MAILER_URLPATHS_CONFIRMATION=/auth/v1/verify -e GOTRUE_MAILER_URLPATHS_RECOVERY=/auth/v1/verify \
+           -e GOTRUE_MAILER_TEMPLATES_CONFIRMATION=http://templates/accesso.html -e GOTRUE_MAILER_TEMPLATES_MAGIC_LINK=http://templates/accesso.html \
+           supabase/gotrue:v2.187.0 >/dev/null
+          for attempt in {1..25}; do if curl -fsS http://127.0.0.1:3316/health >/dev/null 2>&1; then break; fi; sleep 1; done
+          curl -fsS http://127.0.0.1:3316/health >/dev/null
+          docker exec -i qa-gtk-pg psql -Xq -U postgres -d invite_auth_qa -v ON_ERROR_STOP=1 <<'SQL'
+          create role anon nologin;
+          create role authenticated nologin;
+          create role invite_fixture_http login noinherit password 'local-rest-fixture';
+          grant anon, authenticated to invite_fixture_http;
+          create or replace function auth.uid() returns uuid language sql stable as $$ select coalesce(nullif(current_setting('request.jwt.claim.sub',true),''),nullif(current_setting('request.jwt.claims',true),'')::jsonb->>'sub')::uuid $$;
+          SQL
+          for file in supabase/migrations/202611290001_initial.sql supabase/migrations/202611300001_reveal_state.sql; do
+            { printf 'set search_path = public;\n'; cat "$file"; } | docker exec -i qa-gtk-pg psql -Xq -U postgres -d invite_auth_qa -v ON_ERROR_STOP=1
+          done
+          docker run -d --name qa-gtk-api --network "$network" -p 127.0.0.1:3317:3000 \
+           -e 'PGRST_DB_URI=postgres://invite_fixture_http:local-rest-fixture@database:5432/invite_auth_qa' -e 'PGRST_DB_ANON_ROLE=anon' \
+           -e 'PGRST_JWT_SECRET=local-invite-fixture-key-not-used-in-production' postgrest/postgrest:v14.5 >/dev/null
+          cat > "$RUNNER_TEMP/gateway.cjs" <<'GATEWAY'
+          const http = require('node:http');
+          http.createServer((incoming, outgoing) => {
+            const directVerify = incoming.url.startsWith('/verify?');
+            const auth = directVerify || incoming.url.startsWith('/auth/v1/');
+            const rest = incoming.url.startsWith('/rest/v1/');
+            if (!auth && !rest) { outgoing.writeHead(404); outgoing.end(); return; }
+            const cors = incoming.headers.origin === 'http://127.0.0.1:3315' ? {
+              'access-control-allow-origin':'http://127.0.0.1:3315',
+              'access-control-allow-methods':'GET,POST,OPTIONS',
+              'access-control-allow-headers':incoming.headers['access-control-request-headers'] || 'authorization,content-type,apikey',
+              'access-control-expose-headers':'retry-after,x-supabase-api-version',
+            } : {};
+            if (incoming.method === 'OPTIONS') {outgoing.writeHead(204,cors); outgoing.end();return;}
+            const path = directVerify ? incoming.url : incoming.url.slice((auth ? '/auth/v1' : '/rest/v1').length);
+            const request = http.request({ hostname: '127.0.0.1', port: auth ? 3316 : 3317,
+              path, method: incoming.method, headers: incoming.headers }, (response) => {
+              outgoing.writeHead(response.statusCode, {...response.headers,...cors});
+              response.pipe(outgoing);
+            });
+            request.on('error', () => { outgoing.writeHead(502); outgoing.end(); });
+            incoming.pipe(request);
+          }).listen(3320,'127.0.0.1');
+          GATEWAY
+          node "$RUNNER_TEMP/gateway.cjs" &
+          npm run start -- --port 3315 &
+          for attempt in {1..20}; do if curl -fsS http://127.0.0.1:3315/ >/dev/null 2>&1; then break; fi; sleep 1; done
+          set +e
+          SANTA_WEBKIT=1 node --input-type=module > "$RUNNER_TEMP/result" 2>&1 <<'TESTCODE'
+          import assert from 'node:assert/strict';
+          import { randomBytes } from 'node:crypto';
+          import { mkdtemp, rm } from 'node:fs/promises';
+          import { chromium, devices, expect, webkit } from '@playwright/test';
+          const origin = 'http://127.0.0.1:3315';
+          const api = 'http://127.0.0.1:3320';
+          const inbox = 'http://127.0.0.1:3318/api/v1';
+          const suffix = randomBytes(4).toString('hex');
+          const [owner, member] = [`owner-${suffix}@example.test`, `member-${suffix}@example.test`];
+          const groupName = 'Natale invito SMTP ' + suffix;
+          const used = new Set();
+          const send = async (email, redirect) => {
+            const response = await fetch(`${api}/auth/v1/otp?${new URLSearchParams({redirect_to:redirect})}`, {
+              method:'POST', headers:{'Content-Type':'application/json'}, body:JSON.stringify({email,create_user:true}),
+            });
+            assert.equal(response.status, 200, 'GoTrue OTP response');
+          };
+          async function accessEmail(email, expected) {
+            for (let attempt=0;attempt<30;attempt++) {
+              const {messages} = await (await fetch(inbox+'/messages')).json();
+              for (const message of messages || []) {
+                if (!message.To.some(({Address})=>Address===email) || used.has(message.ID)) continue;
+                used.add(message.ID);
+                const content = await (await fetch(inbox+'/message/'+message.ID)).json();
+                const links = [...content.HTML.matchAll(/href="([^"]*)"/g)].map(([,href])=>new URL(href.replaceAll('&amp;','&')));
+                const confirmation = links.find((link)=>link.origin===api && ['/auth/v1/verify','/verify'].includes(link.pathname));
+                assert.ok(confirmation && content.HTML.includes('Sottolalbero'), 'email actual brand template and confirmation link');
+                assert.equal(confirmation.searchParams.get('redirect_to'), expected, 'actual SMTP redirect');
+                const code = content.HTML.match(/<strong>\s*([0-9]{6,10})\s*<\/strong>/)?.[1];
+                assert.ok(code, 'The delivered email contains a numeric OTP');
+                return { confirmation, code };
+              }
+              await new Promise((resolve)=>setTimeout(resolve,250));
+            }
+            throw Error('No SMTP message');
+          }
+          async function rpc(name, data, bearer) {
+            const response = await fetch(`${api}/rest/v1/rpc/${name}`, {method:'POST',headers:{'Content-Type':'application/json',Authorization:`Bearer ${bearer}`},body:JSON.stringify(data)});
+            if (!response.ok) {const body = await response.json().catch(()=>({})); throw Error(`${name} HTTP ${response.status} ${body.code||''}`);}
+            return response.json();
+          }
+
+          const useWebKit = process.env.SANTA_WEBKIT === '1';
+          const engine = useWebKit ? webkit : chromium;
+          const launch = useWebKit ? {} : { executablePath: '/usr/bin/chromium' };
+          const options = { ...devices['iPhone 13'], reducedMotion: 'reduce' };
+          const safari = await engine.launch(launch);
+          const profile = await mkdtemp('/tmp/santa-otp-profile-');
+          let standalone;
+          const openApp = async () => {
+            standalone = await engine.launchPersistentContext(profile, {...options, ...launch});
+            await standalone.addInitScript(()=>Object.defineProperty(navigator,'standalone',{value:true}));
+            return standalone.pages()[0] ?? await standalone.newPage();
+          };
+          const enterCode = async (page,code) => {
+            await page.getByLabel('Codice di accesso').fill(code);
+            await page.getByRole('button',{name:'Verifica il codice'}).click();
+          };
+          async function requestFromInvite(page, invite) {
+            await page.goto(invite);
+            await page.getByLabel('Nome o soprannome').fill('Partecipante QA');
+            await page.getByRole('button',{name:'Continua con email'}).click();
+            await page.getByLabel('La tua email').fill(member);
+            await page.getByRole('button',{name:'Invia l’email di accesso'}).click();
+            await expect(page.getByRole('heading',{name:'Controlla la tua email.'})).toBeVisible();
+          }
+          try {
+            await send(owner,origin+'/');
+            const ownerEmail = await accessEmail(owner,origin+'/');
+            const browserPage = await safari.newPage(options);
+            await browserPage.goto(ownerEmail.confirmation.href);
+            await expect(browserPage.getByRole('button',{name:'I miei Secret Santa'})).toBeVisible();
+            const bearer = await browserPage.evaluate(() => {
+              const key = Object.keys(localStorage).find((key)=>key.endsWith('-auth-token'));
+              return JSON.parse(localStorage.getItem(key)).access_token;
+            });
+            const group = await rpc('create_event',{event_name:groupName,member_name:'Organizzatore QA',event_date:new Date(Date.now()+86400000*40).toISOString().slice(0,10),event_budget:20},bearer);
+            const invite = `${origin}/?invito=${group.invite_code}`;
+            const callback = `${origin}/accesso/invito/${group.invite_code}`;
+            const groupURL = `${origin}/?gruppo=${group.id}`;
+            let page = await openApp();
+            await page.goto(origin);
+            await expect(page.getByRole('button',{name:'Accedi',exact:true}).first()).toBeVisible();
+            await page.getByRole('button',{name:'Accedi',exact:true}).first().click();
+            await expect(page.getByRole('button',{name:'Ho già un codice'})).toBeVisible();
+            console.log('Profilo standalone indipendente: l’accesso è disponibile all’apertura dall’icona anche se l’altro profilo ha una sessione.');
+            await requestFromInvite(page,invite);
+            const newAccount = await accessEmail(member,callback);
+            assert.match(newAccount.confirmation.searchParams.get('type'), /signup|email/);
+            await enterCode(page,newAccount.code);
+            await expect(page.getByLabel('Codice d’invito')).toHaveValue(group.invite_code);
+            await expect(page.getByLabel('Nome o soprannome')).toHaveValue('Partecipante QA');
+            await expect(page.getByRole('heading',{name:'Porta il Natale con te.'})).toHaveCount(0);
+            await page.getByRole('button',{name:'Entra nel gruppo'}).click();
+            await expect(page.getByRole('heading',{name:groupName})).toBeVisible();
+            await expect(page).toHaveURL(groupURL);
+            await standalone.close();
+            page = await openApp();
+            await page.goto(groupURL);
+            await expect(page.getByRole('heading',{name:groupName})).toBeVisible();
+            await expect(page.getByLabel('La tua email')).toHaveCount(0);
+            console.log('GoTrue, SMTP e PostgreSQL isolati: nuovo account confermato con OTP dall’app, invito e bozza conservati, gruppo disponibile alla riapertura.');
+            const returning = await safari.newPage(options);
+            await requestFromInvite(returning,invite);
+            const existing = await accessEmail(member,callback);
+            assert.equal(existing.confirmation.searchParams.get('type'),'magiclink');
+            await enterCode(returning,existing.code);
+            await expect(returning.getByRole('heading',{name:groupName})).toBeVisible();
+            assert.equal((await rpc('group_members',{event_id:group.id},bearer)).length,2);
+            const usedCode = await safari.newPage(options);
+            await usedCode.goto(invite);
+            await usedCode.getByLabel('Nome o soprannome').fill('Partecipante QA');
+            await usedCode.getByRole('button',{name:'Continua con email'}).click();
+            await usedCode.getByRole('button',{name:'Ho già un codice'}).click();
+            await usedCode.getByLabel('La tua email').fill(member);
+            await enterCode(usedCode,existing.code);
+            await expect(usedCode.getByRole('alert').filter({hasText:'Codice non valido, scaduto o già usato'})).toBeVisible();
+            console.log('Magic Link consegna anche il codice agli account esistenti. Ritorno al gruppo senza duplicati. Un OTP consumato viene rifiutato.');
+            await send(member,callback);
+            const fallback = await accessEmail(member,callback);
+            const destination = await safari.newPage(options);
+            await destination.goto(fallback.confirmation.href);
+            await expect(destination.getByRole('heading',{name:groupName})).toBeVisible();
+            console.log('Il link nello stesso modello continua a funzionare da un profilo senza sessione.');
+          } catch (error) {
+            console.error(String(error.message).replace(/https?:\/\/\S*(?:token|verify)\S*/g,'[link di verifica]'));
+            process.exitCode=1;
+          } finally {
+            if (standalone) await standalone.close().catch(()=>{});
+            await safari.close();
+            await rm(profile,{recursive:true,force:true});
+          }
+          TESTCODE
+          result=$?
+          set -e
+          if ((result != 0)); then grep -vE '(token=|access_token|refresh_token|[0-9]{6,})' "$RUNNER_TEMP/result" | tail -16; exit "$result"; fi
+          cat "$RUNNER_TEMP/result"
+          echo '::notice::WebKit iPhone emulato, GoTrue, SMTP e PostgreSQL isolati. OTP per nuovi iscritti e account esistenti, riapertura standalone, invito, rifiuto del riuso e link tradizionale verificati.'
