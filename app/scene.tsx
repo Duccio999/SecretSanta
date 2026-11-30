@@ -51,6 +51,7 @@ const lights = [
   duration: 6 + ((i * 11) % 29) * 0.24,
   delay: -((i * 1.73) % 9.3),
   diameter: 15 + ((i * 7) % 12),
+  intensity: (68 + ((i * 7) % 17) * 2) / 100,
   sparkle: i === 5 || i === 8 || i === 18 || i === 24,
   extra: [2, 4, 9, 12, 17, 21, 23, 26].includes(i),
 }));
@@ -152,6 +153,7 @@ export function Landing({
                     ...treePosition(light.x, light.y, light.mobileX),
                     "--bulb-hue": light.hue,
                     "--bulb-size": `${light.diameter}px`,
+                    "--bulb-intensity": light.intensity,
                     animationDuration: `${light.duration}s`,
                     animationDelay: `${light.delay}s`,
                   } as CSSProperties

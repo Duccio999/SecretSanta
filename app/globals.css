@@ -381,7 +381,7 @@ small {
     hsl(var(--bulb-hue) 96% 56% / 0.18) 48%,
     transparent 71%
   );
-  opacity: 0.48;
+  opacity: calc(0.48 * var(--bulb-intensity));
   animation: tree-twinkle ease-in-out infinite;
 }
 .tree-bulb--sparkle::after {
@@ -425,7 +425,7 @@ small {
   }
   40%,
   57% {
-    opacity: var(--light-peak);
+    opacity: calc(var(--light-peak) * var(--bulb-intensity));
     transform: scale(1.12);
   }
   76% {
@@ -1536,10 +1536,10 @@ textarea {
   }
   .tree-light i {
     animation: none !important;
-    opacity: 0.46;
+    opacity: calc(0.46 * var(--bulb-intensity, 1));
   }
   .tree-light--lit i {
-    opacity: 0.72;
+    opacity: calc(0.72 * var(--bulb-intensity, 1));
   }
   .scene-snow i {
     opacity: 0.3;

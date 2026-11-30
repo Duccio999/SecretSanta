@@ -15,7 +15,7 @@ jobs:
   verify:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 7
+    timeout-minutes: 12
     env:
       EXPECTED_SHA: ${{ github.sha }}
       PRODUCTION_URL: https://secret-santa-navy-gamma.vercel.app/
@@ -26,7 +26,7 @@ jobs:
           set -euo pipefail
           temp_dir="$(mktemp -d)"
           trap 'rm -rf "$temp_dir"' EXIT
-          for attempt in {1..30}; do
+          for attempt in {1..57}; do
             if curl --proto '=https' --max-time 10 -fsS \
               -H 'Cache-Control: no-cache' \
               -D "$temp_dir/headers" -o "$temp_dir/home" \
@@ -36,7 +36,7 @@ jobs:
                 rg -qi '<title>Sottolalbero' "$temp_dir/home" &&
                 curl --proto '=https' --max-time 10 -fsS "${PRODUCTION_URL}notte-mobile.webp" -o "$temp_dir/hero" &&
                 [[ -s "$temp_dir/hero" ]]; then
-                echo "Commit ${EXPECTED_SHA} verificato su ${PRODUCTION_URL}"
+                echo "::notice::Commit ${EXPECTED_SHA} verificato su ${PRODUCTION_URL} con homepage e illustrazione disponibili."
                 exit 0
               fi
             fi

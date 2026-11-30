@@ -221,8 +221,16 @@ test("le lucine si animano separatamente e rispettano il movimento ridotto", asy
       periods: new Set(
         visible.map((element) => getComputedStyle(element).animationDuration),
       ).size,
+      phases: new Set(
+        visible.map((element) => getComputedStyle(element).animationDelay),
+      ).size,
       colors: new Set(
         visible.map((element) => element.style.getPropertyValue("--bulb-hue")),
+      ).size,
+      intensities: new Set(
+        visible.map((element) =>
+          element.style.getPropertyValue("--bulb-intensity"),
+        ),
       ).size,
       image: getComputedStyle(node.querySelector("img")!).animationName,
       star: getComputedStyle(node.querySelector(".tree-star")!).animationName,
@@ -233,7 +241,9 @@ test("le lucine si animano separatamente e rispettano il movimento ridotto", asy
   expect(normal.count).toBeGreaterThanOrEqual(18);
   expect(normal.count).toBeLessThan(30);
   expect(normal.periods).toBe(normal.count);
+  expect(normal.phases).toBe(normal.count);
   expect(normal.colors).toBeGreaterThan(4);
+  expect(normal.intensities).toBeGreaterThan(4);
   expect(normal.image).toBe("none");
   expect(normal.snow).toBe("sift");
   expect(normal.star).toBe("tree-star-glow");
