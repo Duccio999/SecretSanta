@@ -204,3 +204,45 @@ test("ritaglio di una foto ad alta risoluzione con tocco e pinch", async ({
     )
     .toEqual({ size: 512, jpeg: true });
 });
+
+test("le lucine si animano separatamente e rispettano il movimento ridotto", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const scene = page.locator(".hero-scene");
+  const bulbs = scene.locator(".tree-bulb");
+  await expect(bulbs.first()).toBeVisible();
+  const normal = await scene.evaluate((node) => {
+    const visible = Array.from(
+      node.querySelectorAll<HTMLElement>(".tree-bulb"),
+    ).filter((element) => getComputedStyle(element).display !== "none");
+    return {
+      count: visible.length,
+      periods: new Set(
+        visible.map((element) => getComputedStyle(element).animationDuration),
+      ).size,
+      colors: new Set(
+        visible.map((element) => element.style.getPropertyValue("--bulb-hue")),
+      ).size,
+      image: getComputedStyle(node.querySelector("img")!).animationName,
+      star: getComputedStyle(node.querySelector(".tree-star")!).animationName,
+      snow: getComputedStyle(node.querySelector(".scene-snow i")!)
+        .animationName,
+    };
+  });
+  expect(normal.count).toBeGreaterThanOrEqual(18);
+  expect(normal.count).toBeLessThan(30);
+  expect(normal.periods).toBe(normal.count);
+  expect(normal.colors).toBeGreaterThan(4);
+  expect(normal.image).toBe("none");
+  expect(normal.snow).toBe("sift");
+  expect(normal.star).toBe("tree-star-glow");
+
+  await page.emulateMedia({ reducedMotion: "reduce" });
+  await expect(bulbs.first()).toHaveCSS("animation-name", "none");
+  await expect(scene.locator(".tree-star")).toHaveCSS("animation-name", "none");
+  await expect(scene.locator("picture img")).toHaveCSS(
+    "animation-name",
+    "none",
+  );
+});

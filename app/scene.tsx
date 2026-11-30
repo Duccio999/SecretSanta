@@ -12,28 +12,57 @@ import {
   TreePine,
   Users,
 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState, type CSSProperties } from "react";
 
+// Positions follow the original illustration. The mobile asset is a crop of it.
 const lights = [
-  [59, 17],
-  [55, 26],
-  [62, 29],
-  [53, 38],
-  [59, 40],
-  [65, 39],
-  [51, 48],
-  [57, 51],
-  [67, 50],
-  [49, 57],
-  [61, 58],
-  [69, 64],
-  [52, 68],
-  [57, 73],
-  [64, 70],
-  [71, 74],
-  [46, 63],
-  [48, 74],
-];
+  [62, 17, 42],
+  [60, 24, 14],
+  [64, 25, 35],
+  [58, 31, 53],
+  [64, 34, 8],
+  [61, 42, 48],
+  [56, 38, 162],
+  [67, 37, 31],
+  [54, 47, 43],
+  [61, 51, 12],
+  [66, 46, 53],
+  [71, 48, 43],
+  [52, 55, 20],
+  [57, 58, 153],
+  [64, 59, 32],
+  [72, 57, 47],
+  [51, 66, 45],
+  [59, 65, 8],
+  [68, 68, 40],
+  [74, 71, 160],
+  [49, 75, 32],
+  [56, 72, 49],
+  [60, 78, 14],
+  [67, 78, 46],
+  [76, 77, 32],
+  [54, 79, 43],
+  [71, 82, 52],
+].map(([x, y, hue], i) => ({
+  x,
+  y,
+  hue,
+  mobileX: (x * 15.36 - 450) / 9.72,
+  duration: 6 + ((i * 11) % 29) * 0.24,
+  delay: -((i * 1.73) % 9.3),
+  diameter: 15 + ((i * 7) % 12),
+  sparkle: i === 5 || i === 8 || i === 18 || i === 24,
+  extra: [2, 4, 9, 12, 17, 21, 23, 26].includes(i),
+}));
+
+function treePosition(x: number, y: number, mobileX: number) {
+  return {
+    "--tree-x": `${x}%`,
+    "--tree-y": `${y}%`,
+    "--tree-mobile-x": `${mobileX}%`,
+  } as CSSProperties;
+}
+
 const snow = Array.from({ length: 20 }, (_, i) => ({
   x: (i * 37 + 8) % 100,
   y: (i * 19 + 4) % 96,
@@ -80,10 +109,26 @@ export function Landing({
   demo: () => void;
 }) {
   const [lit, setLit] = useState(false);
+  const [sceneVisible, setSceneVisible] = useState(true);
+  const scene = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const node = scene.current;
+    if (!node || !("IntersectionObserver" in window)) return;
+    const observer = new IntersectionObserver(
+      ([entry]) => setSceneVisible(entry.isIntersecting),
+      {
+        rootMargin: "80px",
+      },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, []);
+
   return (
     <>
       <section className="hero">
-        <div className="hero-scene">
+        <div ref={scene} className="hero-scene" data-paused={!sceneVisible}>
           <picture>
             <source media="(max-width: 700px)" srcSet="/notte-mobile.webp" />
             <img
@@ -98,16 +143,25 @@ export function Landing({
             className={`tree-light ${lit ? "tree-light--lit" : ""}`}
             aria-hidden
           >
-            {lights.map(([x, y], i) => (
+            {lights.map((light, i) => (
               <i
                 key={i}
-                style={{
-                  left: `${x}%`,
-                  top: `${y}%`,
-                  animationDelay: `${i * -0.63}s`,
-                }}
+                className={`tree-bulb${light.sparkle ? " tree-bulb--sparkle" : ""}${light.extra ? " tree-bulb--extra" : ""}`}
+                style={
+                  {
+                    ...treePosition(light.x, light.y, light.mobileX),
+                    "--bulb-hue": light.hue,
+                    "--bulb-size": `${light.diameter}px`,
+                    animationDuration: `${light.duration}s`,
+                    animationDelay: `${light.delay}s`,
+                  } as CSSProperties
+                }
               />
             ))}
+            <i
+              className="tree-star"
+              style={treePosition(62.3, 7.8, (62.3 * 15.36 - 450) / 9.72)}
+            />
           </div>
           <i className="shooting-star" aria-hidden />
           <div className="scene-snow" aria-hidden>

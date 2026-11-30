@@ -171,16 +171,20 @@ small {
   overflow: clip;
 }
 .hero-scene {
+  --tree-aspect: 1.5;
+  --tree-offset-y: 48%;
   position: absolute;
   inset: 0 0 0 22%;
   z-index: -1;
+  container-type: size;
+  overflow: clip;
 }
 .hero-scene img {
   display: block;
   width: 100%;
   height: 100%;
   object-fit: cover;
-  object-position: center 48%;
+  object-position: center var(--tree-offset-y);
 }
 .hero-scene::after {
   content: "";
@@ -341,25 +345,114 @@ small {
 }
 .tree-light {
   z-index: 1;
+  --light-peak: 0.82;
+  --light-idle: 0.025;
 }
-.tree-light i,
+.tree-light--lit {
+  --light-peak: 1;
+  --light-idle: 0.12;
+}
+/* Match object-fit: cover so the glows stay on the branches at any ratio. */
+@supports (width: 1cqw) {
+  .tree-light {
+    inset: auto;
+    left: 50%;
+    top: var(--tree-offset-y);
+    width: max(100cqw, calc(100cqh * var(--tree-aspect)));
+    height: max(100cqh, calc(100cqw / var(--tree-aspect)));
+    translate: -50% calc(-1 * var(--tree-offset-y));
+  }
+}
+.tree-light i {
+  position: absolute;
+  left: var(--tree-x);
+  top: var(--tree-y);
+  translate: -50% -50%;
+  border-radius: 50%;
+}
+.tree-bulb {
+  width: var(--bulb-size);
+  height: var(--bulb-size);
+  background: radial-gradient(
+    circle,
+    #fff9db 0 8%,
+    hsl(var(--bulb-hue) 98% 76% / 0.98) 15%,
+    hsl(var(--bulb-hue) 95% 57% / 0.51) 28%,
+    hsl(var(--bulb-hue) 96% 56% / 0.18) 48%,
+    transparent 71%
+  );
+  opacity: 0.48;
+  animation: tree-twinkle ease-in-out infinite;
+}
+.tree-bulb--sparkle::after {
+  content: "";
+  position: absolute;
+  width: 90%;
+  height: 90%;
+  inset: 5%;
+  background:
+    radial-gradient(
+      ellipse 8% 46%,
+      #fffbe3 0%,
+      #ffdf9d90 36%,
+      transparent 100%
+    ),
+    radial-gradient(ellipse 46% 8%, #fffbe3 0%, #ffdf9d90 36%, transparent 100%);
+  opacity: 0.55;
+}
+.tree-star {
+  width: clamp(24px, 4vw, 52px);
+  aspect-ratio: 1;
+  background: radial-gradient(
+    circle,
+    #fff4c4a0,
+    #ffc66948 22%,
+    #ffd39c18 45%,
+    transparent 70%
+  );
+  opacity: 0.54;
+  animation: tree-star-glow 7.4s ease-in-out infinite alternate;
+}
+@keyframes tree-twinkle {
+  0%,
+  100% {
+    opacity: var(--light-idle);
+    transform: scale(0.8);
+  }
+  18% {
+    opacity: 0.32;
+    transform: scale(0.97);
+  }
+  40%,
+  57% {
+    opacity: var(--light-peak);
+    transform: scale(1.12);
+  }
+  76% {
+    opacity: 0.21;
+    transform: scale(0.92);
+  }
+}
+@keyframes tree-star-glow {
+  from {
+    opacity: 0.34;
+    transform: scale(0.92);
+  }
+  to {
+    opacity: 0.78;
+    transform: scale(1.14);
+  }
+}
+.hero-scene[data-paused="true"] .tree-light i,
+.hero-scene[data-paused="true"] .scene-snow i,
+.hero-scene[data-paused="true"] .shooting-star {
+  animation-play-state: paused;
+}
 .scene-snow i {
   position: absolute;
   width: 3px;
   height: 3px;
   border-radius: 50%;
-}
-.tree-light i {
-  background: #fff1b7;
-  box-shadow: 0 0 9px 3px #ffc76a99;
-  animation: twinkle 4.6s ease-in-out infinite alternate;
-  transition: filter 0.4s;
-}
-.tree-light--lit i {
-  filter: brightness(1.6);
-  box-shadow: 0 0 12px 5px #ffcc7cbe;
-}
-.scene-snow i {
   background: #f9f1de;
   opacity: 0.25;
   animation: sift 14s linear infinite;
@@ -368,18 +461,6 @@ small {
   width: 5px;
   height: 5px;
   filter: blur(1.2px);
-}
-@keyframes twinkle {
-  0%,
-  25% {
-    opacity: 0.24;
-    transform: scale(0.72);
-  }
-  72%,
-  100% {
-    opacity: 0.88;
-    transform: scale(1.18);
-  }
 }
 @keyframes sift {
   0% {
@@ -1330,8 +1411,9 @@ textarea {
     left: 0;
     height: clamp(330px, 85vw, 485px);
   }
-  .hero-scene img {
-    object-position: center 42%;
+  .hero-scene {
+    --tree-aspect: 0.9486166;
+    --tree-offset-y: 22%;
   }
   .hero-scene::after {
     background: linear-gradient(
@@ -1350,8 +1432,14 @@ textarea {
     margin-top: clamp(255px, 67vw, 400px);
   }
   .tree-light i {
-    width: 2px;
-    height: 2px;
+    left: var(--tree-mobile-x);
+  }
+  .tree-bulb--extra {
+    display: none;
+  }
+  .tree-bulb {
+    width: calc(var(--bulb-size) * 0.82);
+    height: calc(var(--bulb-size) * 0.82);
   }
   .section-heading {
     margin-bottom: 1.1rem;
@@ -1447,7 +1535,11 @@ textarea {
     transition-duration: 0.01ms !important;
   }
   .tree-light i {
-    opacity: 0.5;
+    animation: none !important;
+    opacity: 0.46;
+  }
+  .tree-light--lit i {
+    opacity: 0.72;
   }
   .scene-snow i {
     opacity: 0.3;
