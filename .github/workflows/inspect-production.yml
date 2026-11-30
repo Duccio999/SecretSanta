@@ -1,4 +1,4 @@
-name: Collaudo callback con WebKit e GoTrue reali
+name: Ricontrollo Auth pubblico e collaudo WebKit reale
 on:
   push:
     branches: [diagnosi/vercel-foto]
@@ -47,7 +47,7 @@ jobs:
            -e GOTRUE_DB_DRIVER=postgres -e 'GOTRUE_DB_DATABASE_URL=postgres://postgres:local-invite-fixture@database:5432/invite_auth_qa?sslmode=disable' \
            -e GOTRUE_DB_NAMESPACE=auth -e GOTRUE_SITE_URL=http://127.0.0.1:3315 -e API_EXTERNAL_URL=http://127.0.0.1:3320 \
            -e GOTRUE_API_HOST=0.0.0.0 -e GOTRUE_API_PORT=9999 -e GOTRUE_EXTERNAL_EMAIL_ENABLED=true -e GOTRUE_MAILER_AUTOCONFIRM=false \
-           -e GOTRUE_JWT_SECRET=local-invite-fixture-key-not-used-in-production \
+           -e GOTRUE_JWT_SECRET=local-invite-fixture-key-not-used-in-production -e GOTRUE_JWT_DEFAULT_GROUP_NAME=authenticated \
            -e GOTRUE_SMTP_HOST=inbox -e GOTRUE_SMTP_PORT=1025 -e GOTRUE_SMTP_ADMIN_EMAIL=qa-sender@example.test -e GOTRUE_SMTP_MAX_FREQUENCY=1s \
            -e GOTRUE_MAILER_URLPATHS_CONFIRMATION=/auth/v1/verify -e GOTRUE_MAILER_URLPATHS_RECOVERY=/auth/v1/verify \
            -e GOTRUE_MAILER_TEMPLATES_CONFIRMATION=http://templates/accesso.html -e GOTRUE_MAILER_TEMPLATES_MAGIC_LINK=http://templates/accesso.html \
@@ -196,3 +196,47 @@ jobs:
           fi
           cat "$RUNNER_TEMP/result"
           echo '::notice::WebKit iPhone emulato, GoTrue e SMTP reali isolati: account nuovo, account esistente e link già usato verificati.'
+  public:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Prova solo redirect pubblici con un token volutamente inesistente
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          from html.parser import HTMLParser
+          from urllib.error import HTTPError
+          from urllib.parse import urljoin, urlsplit, urlencode, parse_qs
+          from urllib.request import HTTPRedirectHandler, build_opener, urlopen
+          from secrets import token_hex
+          import re
+
+          origin='https://secret-santa-navy-gamma.vercel.app'
+          class Scripts(HTMLParser):
+              def __init__(self): super().__init__(); self.files=set()
+              def handle_starttag(self,tag,attrs):
+                  src=dict(attrs).get('src','')
+                  if tag=='script' and src.startswith('/_next/static/'):
+                      self.files.add(urljoin(origin, src))
+          parser=Scripts()
+          parser.feed(urlopen(origin,timeout=12).read().decode())
+          refs=set()
+          for path in parser.files:
+              refs.update(re.findall(r'https://([a-z0-9]{20})\.supabase\.co\b',urlopen(path,timeout=10).read().decode(errors='replace')))
+          if len(refs)!=1: raise SystemExit('Backend pubblico non univoco')
+          backend='https://'+refs.pop()+'.supabase.co/auth/v1/verify'
+          class NoRedirect(HTTPRedirectHandler):
+              def redirect_request(self,*args,**kwargs): return None
+          opener=build_opener(NoRedirect())
+          for label,target in [('percorso',origin+'/accesso/invito/CODICEQA')]:
+              url=backend+'?'+urlencode({'token':token_hex(28),'type':'magiclink','redirect_to':target})
+              try:
+                  with opener.open(url,timeout=10) as response:
+                      status=response.status; location=response.headers.get('Location','')
+              except HTTPError as error:
+                  status=error.code; location=error.headers.get('Location','')
+              result=urlsplit(location)
+              error_code=parse_qs(result.fragment).get('error_code',['assente'])[0]
+              wanted=urlsplit(target)
+              print(f'::notice::Redirect {label}: HTTP {status}, schema={result.scheme}, root={not result.path or result.path=="/"}, percorso previsto={result.path==wanted.path}, invito mantenuto={parse_qs(result.query).get("invito")==["CODICEQA"]}, dominio Sottolalbero={result.netloc==urlsplit(origin).netloc}, codice={error_code if error_code=="otp_expired" else "altro"}.')
+          PY
