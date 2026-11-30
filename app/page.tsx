@@ -714,6 +714,11 @@ export default function Home() {
           document.querySelectorAll<HTMLElement>(
             ".modal button:not(:disabled),.modal input,.modal textarea,.modal select,.modal a[href]",
           ),
+        ).filter(
+          (node) =>
+            !node.matches(":disabled") &&
+            node.tabIndex >= 0 &&
+            node.getClientRects().length > 0,
         );
         const first = nodes[0],
           last = nodes.at(-1);

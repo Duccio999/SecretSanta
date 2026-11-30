@@ -130,6 +130,13 @@ test("ritaglio di una foto ad alta risoluzione con tocco e pinch", async ({
   await page
     .getByRole("button", { name: "Scegli o scatta la tua foto" })
     .click();
+  await page
+    .getByRole("button", { name: "Scatta una foto", exact: true })
+    .focus();
+  await page.keyboard.press("Tab");
+  await expect(
+    page.getByRole("button", { name: "Chiudi", exact: true }),
+  ).toBeFocused();
   const photo = await page.evaluate(() => {
     const source = document.createElement("canvas");
     source.width = 4200;
