@@ -67,3 +67,29 @@ jobs:
             fi
           done
           echo '::notice::Link gruppo e I miei Secret Santa verificati senza sessione sul sito pubblico.'
+
+      - name: Verifica manifest e service worker sul dominio pubblico
+        shell: bash
+        run: |
+          set -euo pipefail
+          temp_dir="$(mktemp -d)"
+          trap 'rm -rf "$temp_dir"' EXIT
+          for path in manifest.webmanifest sw.js offline.html pwa/icon-192.png pwa/icon-512.png pwa/icon-maskable-512.png pwa/apple-touch-icon.png pwa/avvio-1170x2532.png; do
+            file="${path##*/}"
+            curl --proto '=https' --max-time 15 -fsS -H 'Cache-Control: no-cache' \
+              -D "$temp_dir/$file.headers" -o "$temp_dir/$file" "${PRODUCTION_URL}${path}"
+          done
+          python3 - "$temp_dir" <<'PY'
+          import json, pathlib, sys
+          directory = pathlib.Path(sys.argv[1])
+          manifest = json.loads((directory / 'manifest.webmanifest').read_text())
+          assert manifest['display'] == 'standalone' and manifest['id'] == manifest['scope'] == manifest['start_url'] == '/'
+          assert any(icon['purpose'] == 'maskable' for icon in manifest['icons'])
+          for image in directory.glob('*.png'):
+              assert image.read_bytes().startswith(b'\x89PNG\r\n\x1a\n'), image.name
+          PY
+          grep -Fqi 'content-type: application/javascript' "$temp_dir/sw.js.headers"
+          grep -Eqi '^cache-control:.*no-store' "$temp_dir/sw.js.headers"
+          grep -Fq "const CACHE = PREFIX + \"${EXPECTED_SHA}\";" "$temp_dir/sw.js"
+          grep -Fq 'Riconnettiti a Internet' "$temp_dir/offline.html"
+          echo '::notice::Manifest standalone, icone, pagina offline e service worker della release verificati su Vercel.'

@@ -25,6 +25,7 @@ import {
   signedAvatarSeconds,
 } from "@/lib/avatar";
 import AuthAccess from "./auth-access";
+import { InstallApp, usePwaInstallation } from "./pwa-install";
 import { Brand, Landing } from "./scene";
 import { GiftReveal, unwrapDuration, type Recipient } from "./gift-reveal";
 import { Ornament, OrnamentPicker } from "./ornaments";
@@ -169,6 +170,8 @@ export default function Sottolalbero({ initialRoute }: { initialRoute: Route }) 
   const [exFrom, setExFrom] = useState("");
   const [exTo, setExTo] = useState("");
   const reduced = useReducedMotion();
+  const mayShowInstall = route.kind === "home" && authReady && !modal && !busy && !opening && !notice;
+  const pwa = usePwaInstallation(mayShowInstall);
   const groupId = route.kind === "group" ? route.id : "";
   const groupKey = groupId && uid ? `${uid}:${groupId}` : "";
   const groupLoaded = Boolean(
@@ -178,7 +181,7 @@ export default function Sottolalbero({ initialRoute }: { initialRoute: Route }) 
   const screen =
     route.kind === "demo" || groupLoaded
       ? "group"
-      : protectedRoute && (route.kind === "group" || modal !== "groups" || !uid)
+      : protectedRoute && (route.kind === "group" || !["groups", "install"].includes(modal) || !uid)
         ? "restore"
         : "home";
   const isDemo = event.id === "demo";
@@ -498,12 +501,18 @@ export default function Sottolalbero({ initialRoute }: { initialRoute: Route }) 
   }
 
   function closeModal() {
-    if (route.kind === "groups" || route.kind === "create" || route.kind === "join") {
+    if (modal === "install" && route.kind === "groups") {
+      setModal("groups");
+    } else if (route.kind === "groups" || route.kind === "create" || route.kind === "join") {
       navigate({ kind: "home" }, true);
     } else {
       setModal("");
     }
   }
+
+  useEffect(() => {
+    if (modal === "install" && pwa.installed) closeModal();
+  }, [modal, pwa.installed, route]);
 
   function showLogin(next: Intent = "") {
     setIntent(next);
@@ -1258,10 +1267,32 @@ export default function Sottolalbero({ initialRoute }: { initialRoute: Route }) 
       </AnimatePresence>
       <footer>
         <Brand />
-        <button onClick={() => setModal("privacy")}>
-          Privacy e informazioni
-        </button>
+        <nav aria-label="Informazioni e installazione">
+          {!pwa.installed && (
+            <button disabled={opening || busy} onClick={() => setModal("install")}>
+              Installa l’app
+            </button>
+          )}
+          <button onClick={() => setModal("privacy")}>
+            Privacy e informazioni
+          </button>
+        </nav>
       </footer>
+      {pwa.showReminder ? (
+        <aside
+          className="install-banner"
+          role="dialog"
+          aria-label="Installa Sottolalbero"
+          onKeyDown={(event) => { if (event.key === "Escape") pwa.postpone(); }}
+        >
+          <InstallApp platform={pwa.platform} install={pwa.install} onLater={pwa.postpone} onDone={() => {}} />
+        </aside>
+      ) : pwa.updated && mayShowInstall && (
+        <div className="app-update">
+          <p role="status">Aggiornamento disponibile.</p>
+          <button className="text-button" onClick={() => location.reload()}>Ricarica</button>
+        </div>
+      )}
       {notice && (
         <div className="notice" role="status">
           {notice}
@@ -1270,7 +1301,7 @@ export default function Sottolalbero({ initialRoute }: { initialRoute: Route }) 
           </button>
         </div>
       )}
-      {modal && (screen !== "restore" || (modal === "login" && authReady && !uid)) && (
+      {modal && (modal === "install" || screen !== "restore" || (modal === "login" && authReady && !uid)) && (
         <div className="modal-backdrop" onClick={closeModal}>
           <section
             role="dialog"
@@ -1295,7 +1326,14 @@ export default function Sottolalbero({ initialRoute }: { initialRoute: Route }) 
                 <button className="text-button" onClick={() => retryAuth.current?.()}>Riprova</button>
               </div>
             )}
-            {modal === "create" ? (
+            {modal === "install" ? (
+              <InstallApp
+                platform={pwa.platform}
+                install={pwa.install}
+                onLater={() => { pwa.postpone(); closeModal(); }}
+                onDone={closeModal}
+              />
+            ) : modal === "create" ? (
               <>
                 <h2>
                   Cominciamo da <em>voi.</em>
@@ -1736,6 +1774,11 @@ export default function Sottolalbero({ initialRoute }: { initialRoute: Route }) 
                 >
                   Esci
                 </button>
+                {!pwa.installed && (
+                  <button className="text-button" onClick={() => setModal("install")}>
+                    Installa l’app
+                  </button>
+                )}
               </>
             ) : (
               <>

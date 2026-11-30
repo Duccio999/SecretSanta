@@ -54,6 +54,8 @@ html {
 }
 body {
   margin: 0;
+  padding-inline: env(safe-area-inset-left) env(safe-area-inset-right);
+  padding-bottom: env(safe-area-inset-bottom);
   background: var(--paper);
   color: var(--ink);
   font: 1rem/1.55 var(--body);
@@ -109,7 +111,11 @@ small {
   align-items: center;
   gap: 0.75rem;
   padding: 0.55rem max(5%, calc((100% - 1370px) / 2));
+  padding-top: calc(0.55rem + env(safe-area-inset-top));
   border-bottom: 1px solid var(--line);
+}
+.site-header:not(.site-header--night) {
+  background: linear-gradient(var(--dark) env(safe-area-inset-top), var(--paper) env(safe-area-inset-top));
 }
 .site-header--night {
   background: var(--dark);
@@ -591,6 +597,12 @@ footer {
 }
 footer .brand {
   font-size: 1.56rem;
+}
+footer nav {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  column-gap: 1.1rem;
 }
 footer button {
   font-size: 0.87rem;
@@ -1191,7 +1203,8 @@ footer button:hover {
   display: flex;
   justify-content: center;
   align-items: center;
-  padding: 1rem;
+  padding: max(1rem, env(safe-area-inset-top)) max(1rem, env(safe-area-inset-right))
+    max(1rem, env(safe-area-inset-bottom)) max(1rem, env(safe-area-inset-left));
   background: #071710b5;
   backdrop-filter: blur(4px);
 }
@@ -1199,7 +1212,7 @@ footer button:hover {
   background: var(--paper);
   border: 1px solid #b48b58;
   width: min(100%, 550px);
-  max-height: 94dvh;
+  max-height: min(94dvh, 100%);
   overflow: auto;
   overscroll-behavior: contain;
   position: relative;
@@ -1323,6 +1336,85 @@ textarea {
   align-items: center;
   box-shadow: 0 8px 24px #1116;
   font-size: 0.92rem;
+}
+
+.install-banner, .app-update {
+  position: fixed;
+  z-index: 8;
+  right: max(1rem, env(safe-area-inset-right));
+  bottom: calc(1rem + env(safe-area-inset-bottom));
+  width: min(27rem, calc(100% - 2rem - env(safe-area-inset-left) - env(safe-area-inset-right)));
+  max-height: calc(100dvh - 2rem - env(safe-area-inset-top) - env(safe-area-inset-bottom));
+  overflow: auto;
+  overscroll-behavior: contain;
+  background: var(--paper);
+  border: 1px solid #bc9964;
+  border-radius: 5px;
+  box-shadow: 0 14px 45px #0919113a;
+  padding: clamp(1rem, 4vw, 1.65rem);
+  animation: install-arrive 350ms ease-out both;
+}
+.install-heading {
+  display: flex;
+  align-items: center;
+  gap: 0.75rem;
+}
+.install-heading img {
+  flex: none;
+}
+.install-heading h2, .modal .install-heading h2 {
+  margin: 0;
+  font-size: clamp(2rem, 5.6vw, 2.55rem);
+}
+.install-heading + p {
+  margin: 0.65rem 0 0.9rem;
+  color: var(--muted);
+}
+.install-actions, .app-update {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.45rem 0.85rem;
+}
+.install-actions .primary {
+  min-height: 44px;
+  padding: 0.5rem 0.75rem;
+}
+.install-actions .text-button {
+  min-height: 44px;
+}
+.install-instructions {
+  margin-bottom: 0.75rem;
+  padding: 0.65rem 0.8rem;
+  background: #efe7d6;
+  border: 1px solid var(--line);
+}
+.install-instructions ol {
+  display: grid;
+  gap: 0.62rem;
+  padding: 0;
+}
+.install-instructions li {
+  display: flex;
+  align-items: start;
+  gap: 0.55rem;
+}
+.install-instructions svg {
+  flex: none;
+  margin-top: 0.11rem;
+  color: var(--wine);
+}
+.install-instructions input {
+  width: 100%;
+}
+.app-update {
+  width: auto;
+  max-width: calc(100% - 2rem);
+  padding: 0.45rem 0.8rem;
+}
+@keyframes install-arrive {
+  from { opacity: 0; transform: translateY(0.7rem); }
+  to { opacity: 1; transform: translateY(0); }
 }
 .notice button {
   width: 44px;

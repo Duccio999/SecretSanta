@@ -57,6 +57,9 @@ test("sei partecipanti con PostgreSQL isolato e callback email simulato", async 
       reducedMotion: "reduce",
     });
     contexts.push(context);
+    await context.addInitScript(() => {
+      Object.defineProperty(navigator, "standalone", { value: true });
+    });
     await installGateway(context, inbox, photos, refresh);
     return context.pages()[0] ?? context.newPage();
   }
@@ -313,6 +316,8 @@ test("sei partecipanti con PostgreSQL isolato e callback email simulato", async 
     secondDevice = await openProfile();
     await secondDevice.goto(groupPath);
     await expect(secondDevice.getByRole("heading", { name: "Natale QA" })).toBeVisible();
+    await secondDevice.waitForFunction(() => Boolean(navigator.serviceWorker?.controller));
+    await expect(secondDevice.getByRole("button", { name: "Installa l’app" })).toHaveCount(0);
     await expect(secondDevice.getByLabel("La tua email")).toHaveCount(0);
     await secondDevice.getByRole("button", { name: "I miei Secret Santa" }).click();
     await expect(secondDevice.getByText(people[1].email)).toBeVisible();
@@ -361,6 +366,12 @@ test("sei partecipanti con PostgreSQL isolato e callback email simulato", async 
         (row: { giver: string }) => row.giver === people[1].id,
       ).recipient)!.name,
     );
+    const cachedPaths = await secondDevice.evaluate(async () => {
+      const names = (await caches.keys()).filter((name) => name.startsWith("sottolalbero-offline-"));
+      const requests = await Promise.all(names.map(async (name) => (await caches.open(name)).keys()));
+      return requests.flat().map(({ url }) => new URL(url).pathname).sort();
+    });
+    expect(cachedPaths).toEqual(["/offline.html", "/pwa/icon-192.png"]);
     await secondDevice.getByRole("button", { name: "I miei Secret Santa" }).click();
     await secondDevice.getByRole("button", { name: "Esci", exact: true }).click();
     await expect(secondDevice).toHaveURL(testOrigin + "/");

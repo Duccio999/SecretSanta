@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#0b1d17">
+  <meta name="robots" content="noindex">
+  <title>Sottolalbero · Sei offline</title>
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; min-height: 100dvh; display: grid; place-items: center;
+      font: 1rem/1.55 system-ui, sans-serif; color: #fbf6ec;
+      background: radial-gradient(ellipse at 50% 28%, #214132, #0b1d17 67%);
+      padding: max(1.5rem, env(safe-area-inset-top)) max(1.5rem, env(safe-area-inset-right))
+        max(1.5rem, env(safe-area-inset-bottom)) max(1.5rem, env(safe-area-inset-left)); }
+    main { width: min(100%, 34rem); text-align: center; padding: clamp(1rem, 6vw, 3rem);
+      border: 1px solid #e2ba795a; border-radius: 5px; }
+    img { width: 86px; height: 86px; }
+    h1 { margin: .45rem 0; font: 500 clamp(2.25rem, 8vw, 3.4rem)/1 Georgia, serif; }
+    .brand { color: #e2ba79; font-size: .77rem; letter-spacing: .15em; text-transform: uppercase; }
+    p { margin: .75rem auto; max-width: 28ch; color: #e7decb; }
+    button { margin-top: .75rem; min-height: 44px; border: 0; border-radius: 3px;
+      background: #f1d39c; color: #102921; font: 600 1rem system-ui, sans-serif; padding: .6rem 1rem; cursor: pointer; }
+    button:focus-visible { outline: 2px solid #fbf6ec; outline-offset: 4px; }
+  </style>
+</head>
+<body>
+  <main>
+    <img src="/pwa/icon-192.png" width="86" height="86" alt="">
+    <p class="brand">Sottolalbero</p>
+    <h1>Sei offline.</h1>
+    <p>Riconnettiti a Internet per ritrovare i tuoi Secret Santa.</p>
+    <button type="button" onclick="location.reload()">Riprova</button>
+  </main>
+</body>
+</html>

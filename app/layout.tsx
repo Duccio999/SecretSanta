@@ -1,4 +1,5 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
+import { appleStartupImages, pwaTheme } from "@/lib/pwa";
 import "./globals.css";
 
 const title = "Sottolalbero — Organizza il tuo Secret Santa";
@@ -10,6 +11,15 @@ export const metadata: Metadata = {
   metadataBase: site,
   title,
   description,
+  applicationName: "Sottolalbero",
+  manifest: "/manifest.webmanifest",
+  icons: { apple: { url: "/pwa/apple-touch-icon.png", sizes: "180x180", type: "image/png" } },
+  appleWebApp: {
+    capable: true,
+    title: "Sottolalbero",
+    statusBarStyle: "black-translucent",
+    startupImage: appleStartupImages,
+  },
   alternates: { canonical: "/" },
   openGraph: {
     title,
@@ -29,6 +39,13 @@ export const metadata: Metadata = {
     process.env.VERCEL_ENV === "preview"
       ? { index: false, follow: false }
       : { index: true, follow: true },
+};
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+  themeColor: pwaTheme,
 };
 
 export default function Layout({ children }: { children: React.ReactNode }) {
