@@ -9,53 +9,57 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 3
     steps:
-      - name: Leggi soltanto homepage e asset pubblici
-        shell: bash
+      - name: Verifica homepage e lucine in produzione
+        env:
+          EXPECTED_SHA: 131916e748b932b40fe318a25c6e0f2de627cd02
         run: |
           python3 - <<'PY'
-          from urllib.request import Request, urlopen
-          from urllib.parse import urljoin, urlsplit
-          from urllib.error import HTTPError, URLError
-          from html.parser import HTMLParser
+          import os
           import re
+          import time
+          from html.parser import HTMLParser
+          from urllib.parse import urljoin, urlsplit
+          from urllib.request import Request, urlopen
 
           origin = 'https://secret-santa-navy-gamma.vercel.app/'
-          req = Request(origin + '?probe=foto-a5d39b6', headers={'Cache-Control':'no-cache'})
-          try:
-              with urlopen(req, timeout=12) as response:
-                  print('::notice::Homepage HTTP', response.status)
-                  version = response.headers.get('x-sottolalbero-revision', '')
-                  print('::notice::Revisione pubblica:', version if re.fullmatch(r'[a-f0-9]{40}', version) else 'assente')
-                  body = response.read(2_000_000).decode('utf-8', errors='replace')
-          except HTTPError as error:
-              print('::error::Homepage non accessibile, HTTP', error.code)
-              raise SystemExit(1)
-          except URLError:
-              print('::error::Homepage non raggiungibile')
-              raise SystemExit(1)
+          expected = os.environ['EXPECTED_SHA']
 
-          class Scripts(HTMLParser):
+          class Scene(HTMLParser):
               def __init__(self):
                   super().__init__()
-                  self.urls = []
+                  self.css = set()
+                  self.bulbs = 0
               def handle_starttag(self, tag, attrs):
-                  src = dict(attrs).get('src', '')
-                  if tag == 'script' and src:
-                      url = urljoin(origin, src)
-                      if urlsplit(url).netloc == urlsplit(origin).netloc and urlsplit(url).path.startswith('/_next/static/'):
-                          self.urls.append(url)
+                  props = dict(attrs)
+                  if tag == 'link' and props.get('rel') == 'stylesheet':
+                      asset = urljoin(origin, props.get('href', ''))
+                      parsed = urlsplit(asset)
+                      if parsed.scheme == 'https' and parsed.netloc == urlsplit(origin).netloc and parsed.path.startswith('/_next/static/'):
+                          self.css.add(asset)
+                  if tag == 'i' and 'tree-bulb' in props.get('class', '').split():
+                      self.bulbs += 1
 
-          scripts = Scripts()
-          scripts.feed(body)
-          found = False
-          for asset in set(scripts.urls):
-              try:
-                  with urlopen(asset, timeout=9) as response:
-                      script = response.read(3_000_000).decode('utf-8', errors='replace')
-                      if 'Riprova il collegamento' in script and 'File dalla fotocamera' in script:
-                          found = True
-                          break
-              except (HTTPError, URLError):
-                  continue
-          print('::notice::Marcatori del nuovo ritaglio:', 'presenti' if found else 'assenti')
+          for attempt in range(5):
+              with urlopen(Request(f'{origin}?probe=albero-{attempt}', headers={'Cache-Control': 'no-cache'}), timeout=10) as response:
+                  status = response.status
+                  version = response.headers.get('x-sottolalbero-revision', '')
+                  body = response.read(2_000_000).decode('utf-8', errors='replace')
+              if status == 200 and version == expected:
+                  break
+              if attempt < 4:
+                  time.sleep(12)
+          print(f'::notice::Homepage HTTP {status}')
+          print('::notice::Revisione pubblica:', version if re.fullmatch(r'[a-f0-9]{40}', version) else 'assente')
+          scene = Scene()
+          scene.feed(body)
+          style = False
+          for asset in scene.css:
+              with urlopen(asset, timeout=10) as response:
+                  css = response.read(2_000_000).decode('utf-8', errors='replace')
+              if all(name in css for name in ('tree-twinkle', 'tree-star-glow', 'prefers-reduced-motion', '--bulb-intensity')):
+                  style = True
+                  break
+          print(f'::notice::Lucine nell’HTML: {scene.bulbs}; animazioni e movimento ridotto nel CSS: {"sì" if style else "no"}')
+          if status != 200 or version != expected or scene.bulbs != 27 or not style:
+              raise SystemExit('Revisione attesa o asset delle lucine non ancora disponibili.')
           PY
