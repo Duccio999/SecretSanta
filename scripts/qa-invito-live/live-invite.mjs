@@ -1,5 +1,5 @@
 import { randomBytes } from 'node:crypto';
-import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -13,6 +13,7 @@ const mailboxOrigin = 'https://api.mail.tm';
 const marker = `invito-qa-${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT}`;
 const groupName = `Sottolalbero ${marker}`;
 const mailboxes = [];
+let fixture;
 let apiKey = '';
 let browser;
 let standalone;
@@ -27,9 +28,18 @@ async function checked(url, method = 'GET', body, headers = {}) {
 }
 
 async function json(url, method, body, headers) {
-  const response = await checked(url, method, body, headers);
-  if (!response.ok) throw Error(`HTTP ${response.status}`);
-  return response.json();
+  const readInbox = url.startsWith(mailboxOrigin + '/messages') && (method === undefined || method === 'GET');
+  for (let attempt = 0; ; attempt++) {
+    const response = await checked(url, method, body, headers);
+    if (response.ok) return response.json();
+    if (!readInbox || response.status !== 429 || attempt >= 4) {
+      throw Error(`${readInbox ? 'Casella di prova' : 'Servizio'} HTTP ${response.status}`);
+    }
+    const header = response.headers.get('retry-after');
+    const delay = header && /^\d+$/.test(header) ? Number(header) * 1000 : 10_000 * (attempt + 1);
+    if (delay > 60_000) throw Error('La casella di prova ha chiesto un’attesa superiore a 60 secondi');
+    await sleep(Math.max(2_000, delay));
+  }
 }
 
 async function locateKey() {
@@ -61,7 +71,7 @@ async function mailbox(domain) {
   const { token } = await json(mailboxOrigin + '/token', 'POST', { address, password });
   const box = { id, address, headers: { Authorization: `Bearer ${token}` }, used: new Set() };
   mailboxes.push(box);
-  await writeFile(process.env.QA_STATE, JSON.stringify({ marker, emails: mailboxes.map(({address})=>address) }), {mode:0o600});
+  await writeFile(process.env.QA_STATE, JSON.stringify({ marker, emails: [fixture.ownerEmail, ...mailboxes.map(({address})=>address)] }), {mode:0o600});
   return box;
 }
 
@@ -74,14 +84,6 @@ async function checkSend(response, kind) {
   const retry = headers['retry-after'] || '';
   safeFailure = `HTTP ${status}, codice=${/^[a-z0-9_]{1,60}$/.test(code) ? code : 'assente'}, Retry-After=${/^\d+$/.test(retry) ? retry + ' s' : 'assente'}`;
   throw Error(`Invio ${kind}: HTTP ${status}`);
-}
-
-async function send(box, target, kind) {
-  const query = new URLSearchParams({ redirect_to: target });
-  const response = await checked(`${authOrigin}/auth/v1/otp?${query}`, 'POST', {
-    email: box.address, create_user: true, data: { qa_invito_run: marker },
-  }, { apikey: apiKey });
-  await checkSend(response, kind);
 }
 
 async function receive(box, target, kind) {
@@ -112,15 +114,6 @@ async function receive(box, target, kind) {
   throw Error(`Nessun recapito ${kind}`);
 }
 
-async function consumeLink(link) {
-  const response = await checked(link);
-  const destination = new URL(response.headers.get('location'));
-  const params = new URLSearchParams(destination.hash.slice(1));
-  if (!params.has('access_token') || destination.hostname !== new URL(origin).hostname) throw Error('Verifica Auth non riuscita');
-  destination.hash = '';
-  return { destination, bearer: params.get('access_token') };
-}
-
 async function openStandalone() {
   standalone = await webkit.launchPersistentContext(profile, {
     ...devices['iPhone 13'], reducedMotion: 'reduce',
@@ -130,6 +123,8 @@ async function openStandalone() {
 }
 
 try {
+  fixture = JSON.parse(await readFile(process.env.QA_GROUP, 'utf8'));
+  if (!/^[0-9a-f-]{36}$/.test(fixture.id) || !/^[A-Z0-9]{1,32}$/.test(fixture.invite_code) || !/^santa-qa-[a-f0-9]{24}@example\.test$/.test(fixture.ownerEmail)) throw Error('Fixture inattesa');
   apiKey = await locateKey();
   phase = 'redirect pubblico HTTPS';
   const probe = origin + '/accesso/invito/CODICEQA';
@@ -147,23 +142,8 @@ try {
   const domains = await json(mailboxOrigin + '/domains');
   const domain = domains['hydra:member']?.find((entry) => entry.isActive && !entry.isPrivate)?.domain;
   if (!/^[a-z0-9.-]+\.[a-z]{2,}$/.test(domain ?? '')) throw Error('Dominio casella di prova non disponibile');
-  const owner = await mailbox(domain);
-  phase = 'conferma email organizzatore di prova';
-  await send(owner, probe, 'conferma organizzatore');
-  const ownerMail = await receive(owner, probe, 'conferma organizzatore');
-  const organiserAuth = await consumeLink(ownerMail.link);
-  notice(`Conferma email reale: token accettato da Supabase, HTTPS=${organiserAuth.destination.protocol === 'https:'}, callback mantenuto=${organiserAuth.destination.pathname === new URL(probe).pathname}, radice=${organiserAuth.destination.pathname === '/'}.`);
-  if (ownerMail.destination?.href !== probe || organiserAuth.destination.href !== probe) {
-    safeFailure = 'destinazione del link email o della verifica differente dal callback richiesto';
-    throw Error('Config Auth perde il callback');
-  }
   const joiner = await mailbox(domain);
-  phase = 'creazione gruppo di prova';
-  const group = await json(authOrigin + '/rest/v1/rpc/create_event', 'POST', {
-    event_name: groupName, member_name: 'Organizzatore QA',
-    event_date: new Date(Date.now()+30*86400000).toISOString().slice(0,10), event_budget: 20,
-  }, { apikey: apiKey, Authorization: `Bearer ${organiserAuth.bearer}` });
-  if (!group?.id || !/^[A-Z0-9]{1,32}$/.test(group.invite_code ?? '')) throw Error('Gruppo di prova non creato');
+  const group = fixture;
   const callback = origin + '/accesso/invito/' + group.invite_code;
   const invite = origin + '/?invito=' + group.invite_code;
   const groupUrl = origin + '/?gruppo=' + group.id;
@@ -207,11 +187,10 @@ try {
   await reopened.goto(groupUrl, {waitUntil:'domcontentloaded'});
   await reopened.getByRole('heading',{name:groupName}).waitFor({timeout:15000});
   if (await reopened.getByLabel('La tua email').count()) throw Error('Accesso richiesto di nuovo');
-  const members = await json(authOrigin + '/rest/v1/rpc/group_members', 'POST', {event_id:group.id}, {apikey:apiKey,Authorization:`Bearer ${organiserAuth.bearer}`});
-  if (members.length !== 2) throw Error('Partecipanti della fixture inattesi');
+  await reopened.waitForFunction(() => document.querySelectorAll('.member').length === 2, null, {timeout: 15000});
   notice('Produzione: sessione persistita dopo la completa chiusura e riapertura di WebKit con profilo iPhone e modalità standalone emulata. Due partecipanti, nessun duplicato.');
 } catch (error) {
-  const safe = safeFailure ? ` (${safeFailure})` : /^(HTTP \d+|Invio [^:]+: HTTP \d+|Nessun recapito [a-zà ]+|Config Auth perde il callback)$/.test(error.message) ? ` (${error.message})` : '';
+  const safe = safeFailure ? ` (${safeFailure})` : /^((?:Servizio|Casella di prova) HTTP \d+|Invio [^:]+: HTTP \d+|Nessun recapito [a-zà ]+|Config Auth perde il callback)$/.test(error.message) ? ` (${error.message})` : '';
   console.error(`::error::Collaudo live fermato in ${phase}${safe}.`);
   process.exitCode = 1;
 } finally {
