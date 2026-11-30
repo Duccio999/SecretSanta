@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="it">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Il tuo link per entrare in Sottolalbero</title>
+</head>
+<body style="margin:0;padding:0;background-color:#f3ebdc;color:#18392c;font-family:Arial,sans-serif;">
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="width:100%;background-color:#f3ebdc;">
+    <tr>
+      <td align="center" style="padding:24px 16px;">
+        <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="width:100%;max-width:560px;background-color:#fbf6ec;border:1px solid #dcd2bf;">
+          <tr>
+            <td align="center" style="padding:28px 20px;background-color:#102921;color:#f9ebce;">
+              <img src="https://secret-santa-navy-gamma.vercel.app/email-mark.png" width="44" height="44" alt="" style="display:block;margin:0 auto 8px;border:0;">
+              <span style="font-family:Georgia,serif;font-size:29px;line-height:36px;">Sottolalbero</span>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:28px 24px;">
+              <h1 style="margin:0 0 14px;font-family:Georgia,serif;font-weight:normal;font-size:28px;line-height:36px;color:#18392c;">Ci vediamo sotto l’albero.</h1>
+              <p style="margin:0 0 18px;font-size:16px;line-height:25px;">Usa questo link personale per accedere a Sottolalbero e continuare con il tuo gruppo.</p>
+              <table role="presentation" cellspacing="0" cellpadding="0" border="0">
+                <tr>
+                  <td bgcolor="#842e3d" style="border-radius:3px;">
+                    <a href="{{ .ConfirmationURL }}" style="display:inline-block;padding:13px 22px;color:#fff9ef;text-decoration:none;font-family:Arial,sans-serif;font-size:16px;font-weight:bold;line-height:22px;">Entra in Sottolalbero</a>
+                  </td>
+                </tr>
+              </table>
+              <p style="margin:21px 0 0;font-size:14px;line-height:22px;color:#52665a;">Il link è personale e utilizzabile una sola volta. Se non hai richiesto l’accesso, puoi ignorare questo messaggio.</p>
+              <p style="margin:13px 0 0;font-size:14px;line-height:22px;color:#52665a;">Se il pulsante non si apre, usa questo <a href="{{ .ConfirmationURL }}" style="color:#652231;text-decoration:underline;">link alternativo di accesso</a>.</p>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>

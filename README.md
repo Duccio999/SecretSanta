@@ -14,6 +14,10 @@ npm run dev
 
 Senza configurazione Supabase funziona esclusivamente la demo, con dati fittizi. I gruppi reali non vengono simulati e non sono salvati nel browser.
 
+## Accesso e recapito email
+
+Per diagnosticare il limite invii, configurare SMTP e Google da smartphone e collaudare l’anteprima, consulta la [guida dell’accesso](docs/accesso-email.md). Il [template email](docs/email/accesso.html) mantiene il link di verifica Supabase.
+
 ## Attivare Supabase
 
 1. Crea un progetto Supabase **nuovo e dedicato**, nel piano gratuito se idoneo.

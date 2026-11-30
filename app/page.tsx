@@ -13,15 +13,25 @@ import {
   MapPin,
   Users,
   ChevronLeft,
-  Mail,
   Share2,
 } from "lucide-react";
 import { motion, AnimatePresence, useReducedMotion } from "motion/react";
 import Photo from "./photo";
+import AuthAccess from "./auth-access";
 import { Brand, Landing } from "./scene";
 import { GiftReveal, unwrapDuration, type Recipient } from "./gift-reveal";
 import { Ornament, OrnamentPicker } from "./ornaments";
-import { supabase, configured } from "@/lib/supabase";
+import {
+  supabase,
+  configured,
+  googleEnabled,
+  sendMagicLink,
+} from "@/lib/supabase";
+import {
+  describeAuthFailure,
+  emailCooldownFromEnv,
+  getAuthCallbackError,
+} from "@/lib/auth-feedback";
 type Event = {
   id: string;
   name: string;
@@ -71,6 +81,9 @@ type FormDraft = Record<string, string>;
 type Intent = "create" | "join" | "";
 const draftKey = "sottolalbero:form";
 const invitePattern = /^[A-Z0-9]{1,32}$/;
+const configuredEmailCooldown = emailCooldownFromEnv(
+  process.env.NEXT_PUBLIC_AUTH_EMAIL_COOLDOWN_SECONDS,
+);
 
 function normalizeInvite(input: string) {
   return input.trim().toUpperCase();
@@ -104,7 +117,16 @@ export default function Home() {
   const [avatar, setAvatar] = useState("🎄");
   const [draft, setDraft] = useState<FormDraft>({});
   const [intent, setIntent] = useState<Intent>("");
-  const [loginSent, setLoginSent] = useState(false);
+  const [lastLink, setLastLink] = useState<{
+    email: string;
+    context: string;
+  }>();
+  const [authFeedback, setAuthFeedback] = useState<string>();
+  const [authPending, setAuthPending] = useState<"email" | "google" | null>(
+    null,
+  );
+  const pendingAccess = useRef(false);
+  const retryAfter = useRef({ project: 0, byEmail: new Map<string, number>() });
   const [result, setResult] = useState<{
     scope: string;
     data: Recipient;
@@ -146,7 +168,8 @@ export default function Home() {
   }, [isDemo, resultScope]);
 
   useEffect(() => {
-    const params = new URLSearchParams(location.search);
+    const currentUrl = new URL(location.href);
+    const params = currentUrl.searchParams;
     const invite = normalizeInvite(params.get("invito") || "");
     const requested = invitePattern.test(invite)
       ? "join"
@@ -160,6 +183,13 @@ export default function Home() {
       setAvatar(restored.avatar || "🎄");
       setModal(requested);
     }
+    const callbackError = getAuthCallbackError(currentUrl);
+    if (callbackError) {
+      history.replaceState(history.state, "", currentUrl);
+      setIntent(requested);
+      setAuthFeedback(describeAuthFailure(callbackError).message);
+      setModal("login");
+    }
     if (!supabase) return;
     const { data } = supabase.auth.onAuthStateChange((kind, session) => {
       setUid(session?.user.id || "");
@@ -167,6 +197,9 @@ export default function Home() {
       if (kind === "SIGNED_OUT") {
         signedPhotos.current.clear();
         setMine([]);
+        setLastLink(undefined);
+        setEmail("");
+        setAuthFeedback(undefined);
         setMembers([]);
         setResult(null);
         setWishes("");
@@ -289,7 +322,8 @@ export default function Home() {
 
   function showLogin(next: Intent = "") {
     setIntent(next);
-    setLoginSent(false);
+    setAuthFeedback(undefined);
+    setNotice("");
     setModal("login");
   }
 
@@ -348,22 +382,83 @@ export default function Home() {
     return false;
   }
 
-  async function login(e: FormEvent) {
+  const normalizedEmail = email.trim().toLowerCase();
+  const accessContext =
+    intent === "join" ? `join:${normalizeInvite(code)}` : intent;
+  const sentEmail =
+    lastLink?.context === accessContext ? lastLink.email : undefined;
+
+  function accessRedirect() {
+    const target = new URL("/", location.origin);
+    const invite = normalizeInvite(code);
+    if (intent === "join" && invitePattern.test(invite))
+      target.searchParams.set("invito", invite);
+    if (intent === "create") target.searchParams.set("azione", "organizza");
+    return target.href;
+  }
+
+  function currentDeadline(address: string) {
+    return Math.max(
+      retryAfter.current.project,
+      retryAfter.current.byEmail.get(address) ?? 0,
+    );
+  }
+
+  async function runAccess(
+    method: "email" | "google",
+    request: () => Promise<void>,
+  ) {
+    if (pendingAccess.current) return;
+    pendingAccess.current = true;
+    setAuthPending(method);
+    setAuthFeedback(undefined);
+    setNotice("");
+    try {
+      await request();
+    } catch (error) {
+      setAuthFeedback(describeAuthFailure(error).message);
+    } finally {
+      pendingAccess.current = false;
+      setAuthPending(null);
+    }
+  }
+
+  async function login(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    await run(async () => {
-      if (!supabase)
-        throw Error("Accesso non disponibile: configura Supabase.");
-      const target = new URL("/", location.origin);
-      const invite = normalizeInvite(code);
-      if (intent === "join" && invitePattern.test(invite))
-        target.searchParams.set("invito", invite);
-      if (intent === "create") target.searchParams.set("azione", "organizza");
-      const { error } = await supabase.auth.signInWithOtp({
-        email: email.trim(),
-        options: { emailRedirectTo: target.href },
+    const address = sentEmail || normalizedEmail;
+    if (!supabase || !address || currentDeadline(address) > Date.now()) return;
+
+    await runAccess("email", async () => {
+      const { error, retryAt } = await sendMagicLink(address, accessRedirect());
+      if (error) {
+        const feedback = describeAuthFailure(error, retryAt);
+        if (feedback.cooldown?.scope === "project")
+          retryAfter.current.project = feedback.cooldown.until;
+        if (feedback.cooldown?.scope === "email")
+          retryAfter.current.byEmail.set(address, feedback.cooldown.until);
+        setAuthFeedback(feedback.message);
+        return;
+      }
+      const serverDeadline =
+        retryAt ??
+        (configuredEmailCooldown
+          ? Date.now() + configuredEmailCooldown * 1000
+          : 0);
+      if (serverDeadline)
+        retryAfter.current.byEmail.set(address, serverDeadline);
+      setLastLink({ email: address, context: accessContext });
+    });
+  }
+
+  async function loginWithGoogle() {
+    const client = supabase;
+    if (!client || !googleEnabled) return;
+    await runAccess("google", async () => {
+      const { error } = await client.auth.signInWithOAuth({
+        provider: "google",
+        options: { redirectTo: accessRedirect() },
       });
       if (error) throw error;
-      setLoginSent(true);
     });
   }
 
@@ -1045,71 +1140,34 @@ export default function Home() {
                   </button>
                   {configured && !uid && (
                     <p className="form-help">
-                      Al prossimo passaggio confermerai la tua email.
+                      Al prossimo passaggio accederai per continuare.
                     </p>
                   )}
                 </form>
               </>
             ) : modal === "login" ? (
-              <>
-                <h2>
-                  {loginSent ? (
-                    <>
-                      Controlla <em>la tua email.</em>
-                    </>
-                  ) : (
-                    <>
-                      Entra <em>sotto l’albero.</em>
-                    </>
-                  )}
-                </h2>
-                <p>
-                  {loginSent
-                    ? "Ti abbiamo inviato un link di accesso. Per ritrovare i dati del modulo, aprilo nello stesso browser."
-                    : "Riceverai un link per accedere senza password."}
-                </p>
-                {!loginSent && (
-                  <form onSubmit={login}>
-                    <label>
-                      La tua email
-                      <input
-                        type="email"
-                        autoComplete="email"
-                        required
-                        value={email}
-                        onChange={(e) => setEmail(e.target.value)}
-                        placeholder="tu@esempio.it"
-                      />
-                    </label>
-                    <button className="primary" disabled={busy}>
-                      {busy ? "Invio in corso…" : "Invia il link di accesso"}{" "}
-                      <Mail size={17} />
-                    </button>
-                  </form>
-                )}
-                {loginSent && (
-                  <button
-                    className="text-button"
-                    onClick={() => setLoginSent(false)}
-                  >
-                    Usa un altro indirizzo
-                  </button>
-                )}
-                {intent && !loginSent && (
-                  <button
-                    className="text-button"
-                    onClick={() => setModal(intent)}
-                  >
-                    Torna al modulo
-                  </button>
-                )}
-                {!configured && (
-                  <p className="form-help">
-                    Supabase non è ancora configurato. La demo è disponibile
-                    dalla homepage.
-                  </p>
-                )}
-              </>
+              <AuthAccess
+                email={email}
+                onEmail={(value) => {
+                  setEmail(value);
+                  setAuthFeedback(undefined);
+                }}
+                sentEmail={sentEmail}
+                feedback={authFeedback}
+                retryAt={
+                  currentDeadline(sentEmail || normalizedEmail) || undefined
+                }
+                pending={authPending}
+                configured={configured}
+                googleEnabled={googleEnabled}
+                onSubmit={login}
+                onGoogle={loginWithGoogle}
+                onChangeAddress={() => {
+                  setLastLink(undefined);
+                  setAuthFeedback(undefined);
+                }}
+                onBack={intent ? () => setModal(intent) : undefined}
+              />
             ) : modal === "join" ? (
               <>
                 <h2>
