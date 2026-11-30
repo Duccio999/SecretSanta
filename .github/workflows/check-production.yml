@@ -52,18 +52,29 @@ jobs:
           temp_dir="$(mktemp -d)"
           trap 'rm -rf "$temp_dir"' EXIT
           for screen in 'gruppo=00000000-0000-4000-8000-000000000001' 'vista=gruppi'; do
-            curl --proto '=https' --max-time 15 -fsS \
-              -H 'Cache-Control: no-cache' -D "$temp_dir/headers" -o "$temp_dir/page" \
-              "${PRODUCTION_URL}?${screen}&release=${EXPECTED_SHA}"
-            grep -Fqi "x-sottolalbero-revision: $EXPECTED_SHA" "$temp_dir/headers"
-            grep -Fq 'Stiamo ritrovando la tua sessione.' "$temp_dir/page"
-            if grep -Fq 'class="group-hero"' "$temp_dir/page"; then
-              echo '::error::Una pagina riservata è stata renderizzata senza sessione.'
+            verified=false
+            for attempt in {1..6}; do
+              if curl --proto '=https' --max-time 15 -fsS \
+                -H 'Cache-Control: no-cache' -D "$temp_dir/headers" -o "$temp_dir/page" \
+                "${PRODUCTION_URL}?${screen}&release=${EXPECTED_SHA}&attempt=${attempt}" &&
+                grep -Fqi "x-sottolalbero-revision: $EXPECTED_SHA" "$temp_dir/headers"; then
+                if grep -Fq 'class="group-hero"' "$temp_dir/page"; then
+                  echo '::error::Una pagina riservata è stata renderizzata senza sessione.'
+                  exit 1
+                fi
+                if grep -Fq 'Stiamo ritrovando la tua sessione.' "$temp_dir/page" &&
+                  { [[ "$screen" != gruppo=* ]] ||
+                    { grep -Fqi 'x-robots-tag: noindex, nofollow' "$temp_dir/headers" &&
+                      grep -Fqi 'referrer-policy: no-referrer' "$temp_dir/headers"; }; }; then
+                  verified=true
+                  break
+                fi
+              fi
+              sleep 4
+            done
+            if [[ "$verified" != true ]]; then
+              echo "::error::Verifica del caricamento o delle intestazioni non riuscita per ${screen%%=*}."
               exit 1
-            fi
-            if [[ "$screen" == gruppo=* ]]; then
-              grep -Fqi 'x-robots-tag: noindex, nofollow' "$temp_dir/headers"
-              grep -Fqi 'referrer-policy: no-referrer' "$temp_dir/headers"
             fi
           done
           echo '::notice::Link gruppo e I miei Secret Santa verificati senza sessione sul sito pubblico.'
@@ -76,8 +87,8 @@ jobs:
           trap 'rm -rf "$temp_dir"' EXIT
           for path in manifest.webmanifest sw.js offline.html pwa/icon-192.png pwa/icon-512.png pwa/icon-maskable-512.png pwa/apple-touch-icon.png pwa/avvio-1170x2532.png; do
             file="${path##*/}"
-            curl --proto '=https' --max-time 15 -fsS -H 'Cache-Control: no-cache' \
-              -D "$temp_dir/$file.headers" -o "$temp_dir/$file" "${PRODUCTION_URL}${path}"
+            curl --proto '=https' --max-time 15 --retry 3 --retry-all-errors -fsS -H 'Cache-Control: no-cache' \
+              -D "$temp_dir/$file.headers" -o "$temp_dir/$file" "${PRODUCTION_URL}${path}?release=${EXPECTED_SHA}"
           done
           python3 - "$temp_dir" <<'PY'
           import json, pathlib, sys
