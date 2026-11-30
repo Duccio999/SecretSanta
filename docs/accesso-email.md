@@ -1,0 +1,78 @@
+# Accesso a Sottolalbero
+
+## Diagnosi del limite
+
+La prova pubblicata ha mostrato `email rate limit exceeded` dopo l’invio da un link WhatsApp. L’errore indica un limite di invio. Per individuarne l’origine nel progetto che usa Vercel, apri due schermate in Supabase:
+
+1. **Authentication → Email → SMTP Settings**. Controlla se **Enable custom SMTP** è attivo. Se lo è, annota il solo host.
+2. **Authentication → Rate Limits**. Controlla **Rate limit for sending emails** e **Rate limit for sending OTPs**. In **Logs → Auth** cerca `POST /otp` nell’orario dell’errore. Annota stato, codice e numero di richieste. Se esiste già un SMTP, confronta lo stesso intervallo con i log del provider. Un rifiuto Auth prima della comparsa nei log SMTP punta a Supabase. Un rifiuto nei log SMTP punta al provider. Condividi solo codici e conteggi, senza indirizzi, IP, token o link.
+
+Supabase documenta **2 email all’ora per progetto** per il trasporto integrato, con destinatari limitati ai membri del team. Chiariamo le soglie separatamente: il limite email riguarda il progetto, l’endpoint OTP è limitato anche per IP e il reinvio ha un intervallo per indirizzo. Per questo un gruppo sulla stessa rete può incontrare un limite IP pur usando indirizzi diversi. Attivando un SMTP personalizzato, Supabase documenta un limite iniziale di **30 invii all’ora**, modificabile nelle impostazioni. Restano attive le regole di reinvio, scadenza, IP e le quote del provider.
+
+Nel codice, `signInWithOtp` parte solo dall’invio esplicito. Il login usa ancora la sessione persistente standard dell’SDK, il cui rinnovo non invia email. I test verificano una sola richiesta anche con invii sovrapposti. Il client mostra il tempo del server se disponibile e distingue l’intervallo per un indirizzo dal limite generale. In assenza di un’indicazione attendibile, non mostra una stima. I dati della bozza rimangono nella scheda e il callback conserva il codice, anche quando si apre l’email in un altro browser. In quel caso può essere necessario compilare di nuovo nome e avatar.
+
+Fonti: [SMTP Supabase](https://supabase.com/docs/guides/auth/auth-smtp) · [Limiti Supabase](https://supabase.com/docs/guides/auth/rate-limits)
+
+## Scelta SMTP
+
+| Provider | Quota gratuita di riferimento | Mittente |
+| --- | --- | --- |
+| Resend | 3.000 email al mese, 100 al giorno | Per l’uso con amici serve un dominio verificato. Il mittente di prova è limitato. |
+| Brevo | 300 email al giorno | Verifica il mittente, autentica il dominio e verifica che il piano del tuo account includa SMTP transazionale. |
+
+Per un gruppo di amici, **Resend è la prima scelta se hai già un dominio**. Brevo è un’alternativa se usi già il servizio o preferisci la sua quota giornaliera. Le cifre sono di riferimento. Dal cloud non ho potuto aprire le pagine dei prezzi, quindi conferma quota, condizioni e costo nel pannello prima di attivare. Il costo del provider può essere **0 €** entro il piano gratuito. Il dominio, se necessario, è separato. Il sottodominio pubblico `vercel.app` non consente di pubblicare i record DNS per il mittente. Se non possiedi un dominio utilizzabile, puoi provare Google in Preview mantenendo l’email prevista per gli utenti quando sarà disponibile un SMTP adatto.
+
+[Prezzi Resend](https://resend.com/pricing) · [Prezzi Brevo](https://www.brevo.com/pricing/) · [Resend con Supabase](https://resend.com/docs/send-with-supabase-smtp) · [Brevo SMTP](https://help.brevo.com/hc/en-us/articles/7924908994450-Send-transactional-emails-using-Brevo-SMTP)
+
+### Da smartphone, campo per campo
+
+- **Resend.** Vai su **Domains → Add Domain**, aggiungi un dominio o sottodominio che controlli e copia nel tuo pannello DNS i record mostrati dal provider. Quando compare **Verified**, vai su **API Keys → Create API key** e scegli **Sending access**, limitato a quel dominio se disponibile.
+- **Brevo.** Vai su **Settings → Senders, Domains & Dedicated IPs**, autentica il dominio e verifica il mittente. In **SMTP & API → SMTP** copia il valore **SMTP login** e genera una **SMTP key**. Usa quest’ultima per l’SMTP. La chiave API serve a un’interfaccia diversa.
+
+Apri [Supabase](https://supabase.com/dashboard), seleziona il progetto di prova, vai su **Authentication → Email → SMTP Settings** e attiva **Enable custom SMTP**. Se il menu è nascosto, richiedi il sito desktop dal browser.
+
+| Campo Supabase | Resend | Brevo |
+| --- | --- | --- |
+| **Sender email address** | Il mittente del dominio verificato, per esempio `accesso@auth.tuodominio.it` | Il mittente verificato in Brevo |
+| **Sender name** | `Sottolalbero` | `Sottolalbero` |
+| **Host** | `smtp.resend.com` | `smtp-relay.brevo.com` |
+| **Port number** | `587` | `587` |
+| **Username** | `resend` | Il valore **SMTP login** di Brevo |
+| **Password** | La chiave Resend con permesso di invio | La **SMTP key** di Brevo |
+| **Minimum interval between emails** | Mantieni il valore attuale per il collaudo | Mantieni il valore attuale per il collaudo |
+
+Tocca **Save** e verifica il limite orario in **Authentication → Rate Limits**. Aumentalo solo se il volume atteso lo richiede, entro la quota del provider. Conferma SPF, DKIM e DMARC seguendo i record del provider, conservando gli altri record legittimi del dominio. Mantieni il limite per indirizzo e per IP. Disattiva il tracciamento dei clic per evitare che il provider riscriva i link di autenticazione. Guarda gli eventi **Delivered**, **Deferred** e **Bounced** durante la prova. L’accettazione da parte del provider non prova che la posta sia arrivata in Posta in arrivo. Le credenziali SMTP vanno solo in Supabase. La modifica SMTP non richiede un nuovo deploy.
+
+## Metodi di accesso
+
+| Metodo | Valutazione |
+| --- | --- |
+| Magic link + SMTP | Mantiene l’accesso senza password e il recupero da un secondo dispositivo. Resta l’alternativa principale per chi non usa Google. |
+| Google | Non consuma invii SMTP ed è rapido per chi ha una sessione Google. Se la webview di WhatsApp blocca OAuth, si può aprire l’invito in Safari o Chrome. |
+| OTP via email | Evita il cambio di browser e l’eventuale consumo del link da parte di un filtro. Usa comunque lo stesso SMTP e le sue quote. Richiederebbe un secondo passaggio per immettere il codice. |
+| Ospite con collegamento | Riduce l’attrito iniziale, ma prima del collegamento non permette di recuperare l’identità se l’utente perde la sessione originaria. |
+| Password, passkey o SMS | La password aumenta i passaggi di registrazione e recupero. La passkey richiede progettare bootstrap e recupero. Gli SMS richiedono un fornitore e introducono costi. |
+
+### Google opzionale
+
+1. In Supabase vai su **Authentication → Sign In / Providers → Google** e copia il **Callback URL** mostrato.
+2. Nella [console Google Cloud](https://console.cloud.google.com/auth/overview), apri il progetto dedicato. Completa **Google Auth Platform → Branding / Audience** e aggiungi gli account di test se l’app è in **Testing**.
+3. In **Clients → Create client → Web application** aggiungi l’origine Vercel con `https://` come **Authorized JavaScript origin**. In **Authorized redirect URI** incolla il callback Supabase, normalmente `https://<project-ref>.supabase.co/auth/v1/callback`.
+4. In Supabase copia **Client ID** e **Client Secret** nel pannello Google e abilita il provider. In **Authentication → URL Configuration** autorizza gli indirizzi Vercel effettivamente usati, nel rispettivo progetto Supabase.
+5. In Vercel aggiungi `NEXT_PUBLIC_ENABLE_GOOGLE_AUTH=true` a **Preview** e fai **Redeploy**. Prova il login con Google su un nuovo account e su un account già entrato via email con lo stesso indirizzo verificato. Verifica di ritrovare il gruppo e, quando disponibile, il proprio risultato. Il Client Secret resta in Supabase. Abilita il pulsante in Production solo dopo il collaudo.
+
+[Guida Google di Supabase](https://supabase.com/docs/guides/auth/social-login/auth-google)
+
+## Email personalizzata
+
+In **Authentication → Email → Templates**, applica [il template](email/accesso.html) sia a **Confirm signup** sia a **Magic Link**, con oggetto **Il tuo link per entrare in Sottolalbero**. Copia il file HTML integrale. Conserva `{{ .ConfirmationURL }}`, che è il link di verifica con il ritorno all’invito. Il logo PNG viene servito dal dominio di produzione dopo il deploy. Il nome del sito resta visibile anche se il client non carica le immagini. Prova il recapito e il pulsante in Gmail e Apple Mail prima di sostituire il template di produzione.
+
+## Anteprima, collaudo, pubblicazione
+
+1. Su [Vercel → Deployments](https://vercel.com/duccio999s-projects/secret-santa/deployments), filtra il ramo `redesign/sottolalbero-notte-di-natale` e apri **Visit** sul deployment **Preview** che risulta **Ready**. Mantieni le due variabili Supabase esistenti in **Production** e usa un progetto di prova in **Preview**.
+2. Le due nuove variabili pubbliche sono facoltative. `NEXT_PUBLIC_ENABLE_GOOGLE_AUTH` abilita il pulsante solo con `true`. `NEXT_PUBLIC_AUTH_EMAIL_COOLDOWN_SECONDS` serve a mostrare il conto alla rovescia dopo un invio riuscito: se la imposti, copia esattamente l’intervallo Supabase verificato. Se non lo conosci, lasciala vuota. Per applicarle fai **Redeploy** dell’ambiente in cui le hai salvate.
+3. Questa correzione non aggiunge migrazioni. Sul ramo completo, se nel database ci sono già le prime due migrazioni, applica soltanto `202611300001_reveal_state.sql`, se manca. Su un progetto di prova nuovo applica tutti e tre i file in ordine.
+4. Con sei indirizzi di prova consenzienti, apri da WhatsApp lo stesso invito, richiedi i link in un breve intervallo e verifica arrivo, iscrizione e ritorno al gruppo. Prova una foto caricata sul bucket reale. Poi avvia l’estrazione, verifica i risultati privati e accedi da un secondo dispositivo. Raccogli tempi, codici e conteggi per diagnosticare eventuali errori.
+5. I test automatici hanno usato Vercel soltanto come destinazione del tentativo di verifica. Auth, callback email, Google e trasporto Storage sono simulati nel collaudo locale. PostgREST e PostgreSQL locali esercitano le RPC e il gruppo di sei persone. Il proxy Cloud blocca il deployment pubblico e l’API GitHub. Finché il test reale resta da fare, mantieni la pull request in bozza e la versione di produzione com’è.
+
+Dopo il collaudo, applica la migrazione del redesign se necessaria nel progetto di produzione, fai il merge, verifica la build Production su Vercel e prova da un nuovo link sul dominio stabile. I gruppi esistenti restano nello stesso database.

@@ -1,0 +1,228 @@
+import { expect, test, type BrowserContext, type Page } from "@playwright/test";
+import {
+  installGateway,
+  mockInboxLink,
+  people,
+  seed,
+  sql,
+  testOrigin,
+} from "./fixtures/postgres";
+
+test("sei partecipanti con PostgreSQL isolato e callback email simulato", async ({
+  browser,
+}, info) => {
+  test.skip(
+    process.env.SOTTOLALBERO_POSTGRES_E2E !== "1" ||
+      info.project.name !== "desktop",
+    "One opt-in isolated database and local synthetic email fixture",
+  );
+  test.setTimeout(90000);
+  await seed();
+  const inbox = new Map<string, string>();
+  const contexts: BrowserContext[] = [];
+  const photos = new Map<string, Buffer>();
+  async function session() {
+    const context = await browser.newContext({
+      baseURL: testOrigin,
+      reducedMotion: "reduce",
+    });
+    contexts.push(context);
+    await installGateway(context, inbox, photos);
+    return context.newPage();
+  }
+  async function access(page: Page, index: number, expected: string) {
+    const person = people[index];
+    await page.getByLabel("La tua email").fill(person.email);
+    await page
+      .getByRole("button", { name: "Invia il link di accesso" })
+      .click();
+    await expect(
+      page.getByRole("heading", { name: "Controlla la tua email." }),
+    ).toBeVisible();
+    const redirect = inbox.get(person.email)!;
+    expect(redirect).toContain(expected);
+    await page.goto(mockInboxLink(redirect, person));
+  }
+
+  try {
+    const owner = await session();
+    await owner.goto("/");
+    await owner
+      .getByRole("button", { name: "Organizza un Secret Santa" })
+      .click();
+    await owner.getByLabel("Nome del gruppo").fill("Natale QA");
+    await owner.getByLabel("Il tuo nome").fill(people[0].name);
+    await owner.getByLabel("Data dello scambio").fill("2027-12-24");
+    await owner.getByRole("button", { name: "Continua con email" }).click();
+    await access(owner, 0, "azione=organizza");
+    await expect(owner.getByLabel("Nome del gruppo")).toHaveValue("Natale QA");
+    await owner.getByRole("button", { name: "Crea il gruppo" }).click();
+    await expect(
+      owner.getByRole("heading", { name: "Natale QA" }),
+    ).toBeVisible();
+    await owner.getByRole("button", { name: "Invita", exact: true }).click();
+    const invite = await owner.getByLabel("Link d’invito").inputValue();
+    expect(
+      await owner.getByRole("link", { name: "WhatsApp" }).getAttribute("href"),
+    ).toContain(encodeURIComponent(invite));
+    await owner.keyboard.press("Escape");
+
+    const participants = await Promise.all(
+      people.slice(1, 6).map(async (person, index) => {
+        const page = await session();
+        await page.goto(invite);
+        await page.getByLabel("Nome o soprannome").fill(person.name);
+        await page.getByRole("button", { name: "Continua con email" }).click();
+        await access(page, index + 1, new URL(invite).search);
+        await expect(page.getByLabel("Nome o soprannome")).toHaveValue(
+          person.name,
+        );
+        await page.getByRole("button", { name: "Entra nel gruppo" }).click();
+        await expect(
+          page.getByRole("heading", { name: "Natale QA" }),
+        ).toBeVisible();
+        await page
+          .getByLabel("I tuoi desideri")
+          .fill(`Il desiderio di ${person.name}`);
+        await page.getByRole("button", { name: "Salva i desideri" }).click();
+        await expect(
+          page
+            .getByRole("status")
+            .filter({ hasText: "Lista dei desideri salvata" }),
+        ).toBeVisible();
+        return page;
+      }),
+    );
+    await expect(owner.locator(".member")).toHaveCount(6, { timeout: 12000 });
+    const guest = participants[0];
+    await guest
+      .getByRole("button", { name: "Scegli o scatta la tua foto" })
+      .click();
+    const image = await guest.screenshot();
+    await guest
+      .getByLabel("Scegli dalla galleria")
+      .setInputFiles({ name: "qa.png", mimeType: "image/png", buffer: image });
+    await guest.getByLabel("Zoom").fill("1.8");
+    await guest.getByRole("button", { name: "Salva la foto" }).click();
+    await expect(guest.locator(".member img")).toBeVisible();
+    await expect
+      .poll(
+        () =>
+          owner
+            .locator(".member img")
+            .evaluateAll((images) =>
+              images.some(
+                (image) => (image as HTMLImageElement).naturalWidth > 0,
+              ),
+            ),
+        { timeout: 12000 },
+      )
+      .toBe(true);
+    await expect(
+      guest.getByRole("button", { name: "Impostazioni del gruppo" }),
+    ).toHaveCount(0);
+
+    await owner.getByLabel("Chi regala").selectOption(people[0].id);
+    await owner.getByLabel("Destinatario escluso").selectOption(people[1].id);
+    await owner.getByRole("button", { name: "Aggiungi esclusione" }).click();
+    await expect(
+      owner.getByRole("status").filter({ hasText: "Esclusione aggiunta" }),
+    ).toBeVisible();
+
+    const eventId = await sql("select id from events where name = 'Natale QA'");
+    const draw = `select public.draw_event('${eventId}')`;
+    await expect(sql(draw, people[1].id)).rejects.toThrow(/organizzatore/i);
+    await owner.getByRole("button", { name: "Avvia l’estrazione" }).click();
+    const httpDraw = owner.waitForResponse((response) =>
+      response.url().endsWith("/rpc/draw_event"),
+    );
+    const [httpResult, sqlResult] = await Promise.all([
+      httpDraw,
+      sql(draw, people[0].id).then(
+        () => ({ ok: true, error: "" }),
+        (error) => ({ ok: false, error: String(error) }),
+      ),
+      owner.getByRole("button", { name: "Conferma l’estrazione" }).click(),
+    ]);
+    expect(Number(httpResult.ok()) + Number(sqlResult.ok)).toBe(1);
+    if (!httpResult.ok()) {
+      expect((await httpResult.json()).message).toMatch(/già effettuata/i);
+      await owner.keyboard.press("Escape");
+    } else {
+      expect(sqlResult.error).toMatch(/già effettuata/i);
+    }
+    await expect(
+      owner.getByRole("button", { name: "Rivela il mio destinatario" }),
+    ).toBeVisible({ timeout: 15000 });
+    const assignments = JSON.parse(
+      await sql(
+        `select json_agg(a) from assignments a where event_id = '${eventId}'`,
+      ),
+    );
+    expect(
+      new Set(assignments.map((row: { recipient: string }) => row.recipient))
+        .size,
+    ).toBe(6);
+    expect(
+      assignments.every(
+        (row: { giver: string; recipient: string }) =>
+          row.giver !== row.recipient,
+      ),
+    ).toBe(true);
+    expect(
+      assignments.find((row: { giver: string }) => row.giver === people[0].id)
+        .recipient,
+    ).not.toBe(people[1].id);
+    await expect(
+      sql(
+        `select * from assignments where event_id = '${eventId}'`,
+        people[0].id,
+      ),
+    ).rejects.toThrow(/permission denied/);
+    await expect(
+      sql(`select public.my_recipient('${eventId}')`, people[6].id),
+    ).rejects.toThrow(/non disponibile/);
+    await expect(
+      sql(`select id from events where id = '${eventId}'`, people[6].id),
+    ).resolves.toBe("");
+
+    for (const [index, page] of [owner, ...participants].entries()) {
+      const own = assignments.find(
+        (row: { giver: string }) => row.giver === people[index].id,
+      );
+      const target = people.find((person) => person.id === own.recipient)!;
+      await page
+        .getByRole("button", { name: "Rivela il mio destinatario" })
+        .click({ timeout: 15000 });
+      await expect(page.locator(".recipient h2")).toHaveText(target.name);
+      if (target.id !== people[0].id)
+        await expect(page.locator(".recipient-wishes")).toContainText(
+          `Il desiderio di ${target.name}`,
+        );
+    }
+    const secondDevice = await session();
+    await secondDevice.goto("/");
+    await secondDevice
+      .getByRole("button", { name: "Accedi", exact: true })
+      .click();
+    await access(secondDevice, 1, testOrigin);
+    await secondDevice.getByRole("button", { name: "I miei gruppi" }).click();
+    await secondDevice.getByRole("button", { name: "Natale QA" }).click();
+    await secondDevice
+      .getByRole("button", { name: "Rivedi il destinatario" })
+      .click();
+    await expect(secondDevice.locator(".recipient h2")).toBeVisible();
+
+    await guest.goto("/?invito=INESISTENTE");
+    await guest.getByLabel("Nome o soprannome").fill(people[1].name);
+    await guest.getByRole("button", { name: "Entra nel gruppo" }).click();
+    await expect(
+      guest.getByRole("status").filter({ hasText: "Invito non disponibile" }),
+    ).toBeVisible();
+    await expect(guest.getByLabel("Codice d’invito")).toHaveValue(
+      "INESISTENTE",
+    );
+  } finally {
+    await Promise.all(contexts.map((context) => context.close()));
+  }
+});
