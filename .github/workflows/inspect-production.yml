@@ -1,80 +1,65 @@
-name: Leggi stato pubblico Sottolalbero
+name: Verifica accesso in WebKit
 on:
   push:
     branches: [diagnosi/vercel-foto]
 permissions:
   contents: read
 jobs:
-  inspect:
+  webkit:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 8
     env:
-      EXPECTED_SHA: 7b4534883895e98fcaa880d9d331150705032b79
-      PRODUCTION_URL: https://secret-santa-navy-gamma.vercel.app/
+      NEXT_PUBLIC_SUPABASE_URL: http://127.0.0.1:3300
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: local-synthetic-browser-key
+      NEXT_PUBLIC_ENABLE_GOOGLE_AUTH: 'true'
+      SOTTOLALBERO_AUTH_E2E: '1'
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
-          ref: ${{ env.EXPECTED_SHA }}
+          ref: 13399571a416c587d26d39f13fe5932a84ae40f8
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
         with:
           node-version: 24
-      - name: Installa le dipendenze bloccate
-        run: npm ci --no-audit --no-fund
-      - name: Verifica la revisione del dominio pubblico
+      - run: npm ci --no-audit --no-fund
+      - run: npx playwright install --with-deps webkit
+      - run: npm run build
+      - name: Prova il link email e il ricaricamento con WebKit
         shell: bash
         run: |
           set -euo pipefail
-          for attempt in {1..40}; do
-            headers="$(curl --proto '=https' --max-time 10 -fsS -H 'Cache-Control: no-cache' -D - -o /dev/null "${PRODUCTION_URL}?scene=${EXPECTED_SHA}&attempt=${attempt}" || true)"
-            revision="$(awk 'tolower($1) == "x-sottolalbero-revision:" {gsub(/\r/, "", $2); print $2}' <<< "$headers")"
-            if [[ "$revision" == "$EXPECTED_SHA" ]]; then
-              echo "::notice::Revisione su Vercel: $EXPECTED_SHA"
-              exit 0
-            fi
-            sleep 10
-          done
-          echo '::error::Revisione attesa non disponibile durante il collaudo.'
-          exit 1
-      - name: Confronta i fotogrammi con Chrome in profilo Android
-        shell: bash
-        run: |
-          set -euo pipefail
-          cat > playwright.public.config.ts <<'CONFIG'
-          import { defineConfig } from '@playwright/test';
+          cat > playwright.webkit.config.ts <<'CONFIG'
+          import { defineConfig, devices } from '@playwright/test';
           import local from './playwright.config';
           export default defineConfig({
             ...local,
-            webServer: undefined,
-            use: {
-              ...local.use,
-              baseURL: process.env.PRODUCTION_URL,
-              extraHTTPHeaders: { 'Cache-Control': 'no-cache' },
-            },
+            use: { baseURL: 'http://127.0.0.1:3300' },
+            projects: [{ name: 'WebKit iPhone', use: devices['iPhone 13'] }],
           });
           CONFIG
-          export PLAYWRIGHT_CHROMIUM_EXECUTABLE="$(command -v google-chrome)"
-          export PLAYWRIGHT_JSON_OUTPUT_FILE="$RUNNER_TEMP/production-scene.json"
-          npm run test:e2e -- --config=playwright.public.config.ts --project=android --grep='fotogrammi|catene' --reporter=line,json
-          python3 - <<'PY'
-          import base64
-          import json
-          import os
-          from pathlib import Path
-
-          report = json.loads(Path(os.environ['PLAYWRIGHT_JSON_OUTPUT_FILE']).read_text())
-          attachments = [attachment for suite in report['suites'] for spec in suite.get('specs', [])
-                         for test in spec['tests'] for result in test['results']
-                         for attachment in result['attachments']]
-          metric = next(a for a in attachments if a['name'] == 'Contrasto dei fotogrammi')
-          result = json.loads(base64.b64decode(metric['body']))
-          print(f"::notice::Chrome con profilo Android, fotogrammi pubblici: {result['cyclingBulbs']} lucine con contrasto misurato; {result['movingSnowPixels']} pixel di neve in movimento nell’area campione.")
-          PY
-      - name: Conserva i fotogrammi del sito pubblico
-        if: always()
-        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
-        with:
-          name: Fotogrammi homepage su Chrome
-          path: test-results/**/scena-*.png
-          if-no-files-found: ignore
-          retention-days: 14
+          cat > tests/e2e/webkit-session.spec.ts <<'TEST'
+          import { expect, test } from '@playwright/test';
+          import { mockInboxLink, people, testOrigin } from './fixtures/postgres';
+          test('callback email, gruppo a ricaricamento e profilo in WebKit', async ({ page }) => {
+            const viewer = people[0];
+            const id = '90000000-0000-4000-8000-000000000011';
+            const group = { id, name: 'Natale WebKit', exchange_date: '2027-12-24', budget: 25,
+              location: '', description: '', rules: '', invite_code: 'QA2027', organizer_id: viewer.id, status: 'open' };
+            await page.route('**/auth/v1/user', (route) => route.fulfill({ json: viewer }));
+            await page.route('**/rest/v1/events?*', async (route) => {
+              expect(route.request().headers().authorization?.split('.')).toHaveLength(3);
+              await route.fulfill({ json: [group] });
+            });
+            await page.route('**/rest/v1/rpc/**', (route) => route.fulfill({ json: route.request().url().endsWith('group_members') ? [] : null }));
+            await page.goto(mockInboxLink(`${testOrigin}/?invito=QA2027`, viewer));
+            await expect(page).toHaveURL(`${testOrigin}/?gruppo=${id}`);
+            await expect(page.getByRole('heading', { name: 'Natale WebKit' })).toBeVisible();
+            await page.reload();
+            await expect(page.getByRole('heading', { name: 'Natale WebKit' })).toBeVisible();
+            await expect(page.getByLabel('La tua email')).toHaveCount(0);
+            await page.getByRole('button', { name: 'I miei Secret Santa' }).click();
+            await expect(page.getByText(viewer.email)).toBeVisible();
+          });
+          TEST
+          npm run test:e2e -- --config=playwright.webkit.config.ts --reporter=line auth.spec.ts webkit-session.spec.ts
+          echo '::notice::WebKit con profilo iPhone: callback email, invito, rinnovo della navigazione e profilo verificati con Auth simulata.'
