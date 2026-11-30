@@ -89,4 +89,32 @@ jobs:
             export PGSSLROOTCERT="$ca_dir/supabase-ca.pem"
             printf '%s\n' "$SUPABASE_DB_CA_PEM" > "$PGSSLROOTCERT"
           fi
-          bash scripts/migrations/run.sh "$MODE"
+          if ! psql -X --no-password -qtAc 'select 1' > /dev/null 2>"$ca_dir/connect.log"; then
+            diagnostic="Errore di connessione PostgreSQL non classificato."
+            if grep -Eqi 'certificate|ssl error|tls' "$ca_dir/connect.log"; then
+              diagnostic="Verifica TLS fallita. Controlla la CA del progetto in SUPABASE_DB_CA_PEM."
+            elif grep -Eqi 'password authentication failed|authentication failed|invalid password|no password supplied' "$ca_dir/connect.log"; then
+              diagnostic="Password del database rifiutata dal Session pooler."
+            elif grep -Eqi 'tenant or user not found|role .*does not exist' "$ca_dir/connect.log"; then
+              diagnostic="Il pooler non trova il progetto o l’utente indicati."
+            elif grep -Eqi 'timeout|could not translate|connection refused|network is unreachable|no route' "$ca_dir/connect.log"; then
+              diagnostic="Session pooler non raggiungibile dal runner."
+            fi
+            echo "::error::$diagnostic"
+            exit 2
+          fi
+          echo "::notice::Connessione PostgreSQL verificata con TLS."
+          if ! bash scripts/migrations/run.sh "$MODE" 2>"$ca_dir/migration.log"; then
+            diagnostic="Verifica SQL rifiutata. Le eventuali modifiche nella transazione sono annullate."
+            if grep -Fq 'Configurazione Storage inattesa' "$ca_dir/migration.log"; then
+              diagnostic="Verifica SQL rifiutata: configurazione Storage inattesa."
+            elif grep -Fq 'Funzioni o permessi diversi' "$ca_dir/migration.log"; then
+              diagnostic="Verifica SQL rifiutata: definizioni o permessi delle funzioni diversi dalle versioni collaudate."
+            elif grep -Fq 'Accesso diretto agli abbinamenti inatteso' "$ca_dir/migration.log"; then
+              diagnostic="Verifica SQL rifiutata: accesso diretto agli abbinamenti inatteso."
+            elif grep -Eq 'policy Storage nega|non ha salvato il percorso|non ha ripristinato|column reference.*ambiguous' "$ca_dir/migration.log"; then
+              diagnostic="Prova foto fallita nel database; transazione annullata."
+            fi
+            echo "::error::$diagnostic"
+            exit 1
+          fi
