@@ -64,12 +64,33 @@ jobs:
         if: steps.settings.outputs.mode != ''
         run: python3 scripts/migrations/verify-target.py
 
+      - name: Prepara la CA ufficiale Supabase
+        if: steps.settings.outputs.mode != ''
+        id: tls
+        env:
+          SUPABASE_DB_CA_PEM: ${{ vars.SUPABASE_DB_CA_PEM }}
+        run: |
+          set -euo pipefail
+          official_ca="$(mktemp "$RUNNER_TEMP/supabase-ca.XXXXXX")"
+          if [[ -n "$SUPABASE_DB_CA_PEM" ]]; then
+            printf '%s\n' "$SUPABASE_DB_CA_PEM" > "$official_ca"
+          else
+            # Same production CA URL as the Supabase dashboard's Download Certificate.
+            curl --proto '=https' --max-time 15 --fail --silent --show-error \
+              https://supabase-downloads.s3-ap-southeast-1.amazonaws.com/prod/ssl/prod-ca-2021.crt \
+              --output "$official_ca"
+          fi
+          openssl x509 -in "$official_ca" -checkend 0 -noout
+          bundle="$(mktemp "$RUNNER_TEMP/supabase-bundle.XXXXXX")"
+          cat /etc/ssl/certs/ca-certificates.crt "$official_ca" > "$bundle"
+          echo "bundle=$bundle" >> "$GITHUB_OUTPUT"
+
       - name: Verifica e applica soltanto le migrazioni approvate
         if: steps.settings.outputs.mode != ''
         env:
           MODE: ${{ steps.settings.outputs.mode }}
           PGPASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
-          SUPABASE_DB_CA_PEM: ${{ vars.SUPABASE_DB_CA_PEM }}
+          PGSSLROOTCERT: ${{ steps.tls.outputs.bundle }}
           PGHOST: ${{ vars.SUPABASE_POOLER_HOST }}
           PGUSER: postgres.${{ vars.SUPABASE_PROJECT_REF }}
           PGPORT: "5432"
@@ -84,14 +105,11 @@ jobs:
           fi
           ca_dir="$(mktemp -d)"
           trap 'rm -rf "$ca_dir"' EXIT
-          export PGSSLROOTCERT=/etc/ssl/certs/ca-certificates.crt
-          if [[ -n "$SUPABASE_DB_CA_PEM" ]]; then
-            export PGSSLROOTCERT="$ca_dir/supabase-ca.pem"
-            printf '%s\n' "$SUPABASE_DB_CA_PEM" > "$PGSSLROOTCERT"
-          fi
           if ! psql -X --no-password -qtAc 'select 1' > /dev/null 2>"$ca_dir/connect.log"; then
             diagnostic="Errore di connessione PostgreSQL non classificato."
-            if grep -Eqi 'certificate|ssl error|tls' "$ca_dir/connect.log"; then
+            if grep -Eqi 'does not match host name|does not match hostname' "$ca_dir/connect.log"; then
+              diagnostic="Il nome nel certificato non coincide con l’host del Session pooler."
+            elif grep -Eqi 'certificate|ssl error|tls' "$ca_dir/connect.log"; then
               diagnostic="Verifica TLS fallita. Controlla la CA del progetto in SUPABASE_DB_CA_PEM."
             elif grep -Eqi 'password authentication failed|authentication failed|invalid password|no password supplied' "$ca_dir/connect.log"; then
               diagnostic="Password del database rifiutata dal Session pooler."
