@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { appendFile, readFile } from "node:fs/promises";
 
 const ref = process.env.SUPABASE_PROJECT_REF;
 const credential = process.env.SUPABASE_AUTH_MANAGEMENT_TOKEN;
@@ -24,7 +24,7 @@ async function authConfig(method, body) {
 
 async function main() {
   if (!credential) {
-    notice("Accesso Management API assente. Eseguo il riscontro dei modelli dalle email effettivamente ricevute.");
+    notice("Accesso Management API assente. Il nuovo collaudo email verrà eseguito dopo aver configurato il token.");
     return;
   }
   if (!/^[a-z0-9]{20}$/.test(ref ?? "") || !credential.startsWith("sbp_fc")) {
@@ -83,6 +83,7 @@ async function main() {
   if (protectedFields.some((field) => before[field] !== after[field])) {
     throw Error("Un’impostazione protetta differisce tra i due controlli della configurazione.");
   }
+  if (process.env.GITHUB_OUTPUT) await appendFile(process.env.GITHUB_OUTPUT, "updated=true\n");
   notice("I due modelli italiani risultano salvati nel progetto di produzione. Impostazioni SMTP, URL e protezioni Auth confrontate.");
 }
 

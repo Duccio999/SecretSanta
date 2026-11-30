@@ -130,23 +130,22 @@ async function requestFromInvite(page, box, invite, callback, markAccount) {
   await page.goto(invite, {waitUntil:'domcontentloaded'});
   await page.getByLabel('Nome o soprannome').fill('Partecipante QA');
   await page.getByRole('button',{name:'Continua con email',exact:true}).click();
-  await page.getByLabel('La tua email').fill(box.address);
   if (markAccount) {
-    // Identify the synthetic user for cleanup while forwarding the real Auth request.
-    await page.route(`${authOrigin}/auth/v1/otp?*`, async (route) => {
-      const request = route.request();
-      if (request.method() !== 'POST') return route.continue();
-      const body = request.postDataJSON();
-      if (new URL(request.url()).searchParams.get('redirect_to') !== callback ||
-          body.email !== box.address) return route.abort();
-      return route.continue({ postData: { ...body, data: { ...body.data, qa_invito_run: marker } } });
-    });
+    // Set the cleanup marker on the real signup request, independent of browser interception.
+    const response = await checked(`${authOrigin}/auth/v1/otp?${new URLSearchParams({ redirect_to: callback })}`, 'POST', {
+      email: box.address, create_user: true, data: { qa_invito_run: marker },
+    }, { apikey: apiKey });
+    await checkSend(response, 'nuovo account');
+    await page.getByRole('button',{name:'Ho già un codice',exact:true}).click();
+    await page.getByLabel('La tua email').fill(box.address);
+    return Date.now();
   }
+  await page.getByLabel('La tua email').fill(box.address);
   const sentResponse = page.waitForResponse((response) =>
     response.url().startsWith(`${authOrigin}/auth/v1/otp?`) && response.request().method() === 'POST');
   await page.getByRole('button',{name:'Invia l’email di accesso',exact:true}).click();
   const response = await sentResponse;
-  await checkSend(response, markAccount ? 'nuovo account' : 'account esistente');
+  await checkSend(response, 'account esistente');
   await page.getByRole('heading',{name:'Controlla la tua email.'}).waitFor();
   return Date.now();
 }
