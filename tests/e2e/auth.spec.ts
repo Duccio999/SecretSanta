@@ -21,7 +21,7 @@ test.describe("accesso con Auth simulata e richieste contate", () => {
       const redirect = new URL(route.request().url()).searchParams.get(
         "redirect_to",
       );
-      expect(redirect).toMatch(/\?invito=INVITO123$/);
+      expect(redirect).toMatch(/\/accesso\/invito\/INVITO123$/);
       expect(route.request().postDataJSON().email).toBe("ada@example.test");
       sends++;
       await new Promise((resolve) => setTimeout(resolve, 350));
@@ -114,6 +114,34 @@ test.describe("accesso con Auth simulata e richieste contate", () => {
     await expect(
       page.getByRole("heading", { name: "Pagina Google simulata" }),
     ).toBeVisible();
-    expect(googleRedirect).toMatch(/\?invito=INVITO123$/);
+    expect(googleRedirect).toMatch(/\/accesso\/invito\/INVITO123$/);
+  });
+
+  test("un callback scaduto mantiene il codice nel percorso e ignora destinazioni esterne", async ({ page }) => {
+    let destination = "";
+    await page.route("**/auth/v1/otp?*", async (route) => {
+      destination = new URL(route.request().url()).searchParams.get("redirect_to") || "";
+      await route.fulfill({ json: {} });
+    });
+    await page.goto("/accesso/invito/ABCD1234?invito=ALTERATO&next=https%3A%2F%2Fexample.invalid#error=access_denied&error_code=otp_expired");
+    await expect(page.getByRole("alert").filter({ hasText: "Il link è scaduto" })).toBeVisible();
+    await page.getByLabel("La tua email").fill("ada@example.test");
+    await page.getByRole("button", { name: "Invia il link di accesso" }).click();
+    await expect(page.getByRole("heading", { name: "Controlla la tua email." })).toBeVisible();
+    expect(destination).toBe(new URL("/accesso/invito/ABCD1234", page.url()).href);
+    await page.getByRole("button", { name: "Torna al modulo" }).click();
+    await expect(page.getByLabel("Codice d’invito")).toHaveValue("ABCD1234");
+    await expect(page.getByRole("heading", { name: "Porta il Natale con te." })).toHaveCount(0);
+  });
+
+  test("un codice malformato mostra un messaggio senza aprire la homepage", async ({ page, request }) => {
+    const path = "/accesso/invito/codice-non-valido";
+    const response = await request.get(path);
+    expect(response.headers()["x-robots-tag"]).toBe("noindex, nofollow");
+    expect(response.headers()["referrer-policy"]).toBe("no-referrer");
+    expect(response.headers()["cache-control"]).toContain("no-store");
+    await page.goto(path);
+    await expect(page.getByRole("alert").filter({ hasText: "Il link d’invito non è valido" })).toBeVisible();
+    await expect(page.getByLabel("Codice d’invito")).toHaveValue("");
   });
 });

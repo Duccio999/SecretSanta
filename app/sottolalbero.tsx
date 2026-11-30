@@ -42,6 +42,7 @@ import {
 } from "@/lib/auth-feedback";
 import {
   invitePattern,
+  inviteCallbackPath,
   normalizeInvite,
   readRoute,
   routePath,
@@ -211,7 +212,7 @@ export default function Sottolalbero({ initialRoute }: { initialRoute: Route }) 
 
   useEffect(() => {
     const restoreRoute = () =>
-      applyRoute(readRoute(new URLSearchParams(location.search)));
+      applyRoute(readRoute(new URLSearchParams(location.search), location.pathname));
     restoreRoute();
     window.addEventListener("popstate", restoreRoute);
     return () => window.removeEventListener("popstate", restoreRoute);
@@ -273,7 +274,7 @@ export default function Sottolalbero({ initialRoute }: { initialRoute: Route }) 
           if (location.href === initialUrl.href) {
             history.replaceState(null, "", cleanUrl);
             if (!session && (callbackError || hasTokens)) {
-              const current = readRoute(cleanUrl.searchParams);
+              const current = readRoute(cleanUrl.searchParams, cleanUrl.pathname);
               setIntent(
                 current.kind === "join" || current.kind === "create" ? current.kind : "",
               );
@@ -585,7 +586,10 @@ export default function Sottolalbero({ initialRoute }: { initialRoute: Route }) 
     lastLink?.context === accessContext ? lastLink.email : undefined;
 
   function accessRedirect() {
-    return new URL(accessContext, location.origin).href;
+    const path = intent === "join" || route.kind === "join"
+      ? inviteCallbackPath(code)
+      : accessContext;
+    return new URL(path, location.origin).href;
   }
 
   function currentDeadline(address: string) {
@@ -734,9 +738,11 @@ export default function Sottolalbero({ initialRoute }: { initialRoute: Route }) 
         member_name: values.name,
         member_avatar: avatar,
       });
+      if (error?.message === "Iscrizioni chiuse")
+        throw Error("Le iscrizioni a questo gruppo sono chiuse. Contatta chi lo organizza.");
       if (error) throw error;
       if (!data?.id)
-        throw Error("Invito non disponibile. Controlla il codice.");
+        throw Error("Invito non disponibile. Il codice potrebbe essere errato o scaduto. Chiedi a chi organizza il gruppo di inviarti quello aggiornato.");
       finishEnrollment(data);
       setNotice(
         "Ora fai parte del gruppo. Puoi aggiungere una foto o scrivere i tuoi desideri.",
@@ -1452,6 +1458,11 @@ export default function Sottolalbero({ initialRoute }: { initialRoute: Route }) 
                 <h2>
                   C’è posto anche <em>per te.</em>
                 </h2>
+                {route.kind === "join" && route.invalid && !code && (
+                  <p className="access-feedback" role="alert">
+                    Il link d’invito non è valido. Inserisci il codice corretto o chiedi un nuovo link.
+                  </p>
+                )}
                 <form onSubmit={join}>
                   <label>
                     Codice d’invito

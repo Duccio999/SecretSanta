@@ -67,6 +67,8 @@ Tocca **Save** e verifica il limite orario in **Authentication → Rate Limits**
 
 In **Authentication → Email → Templates**, applica [il template](email/accesso.html) sia a **Confirm signup** sia a **Magic Link**, con oggetto **Il tuo link per entrare in Sottolalbero**. Copia il file HTML integrale. Conserva `{{ .ConfirmationURL }}`, che è il link di verifica con il ritorno all’invito. Il logo PNG viene servito dal dominio di produzione dopo il deploy. Il nome del sito resta visibile anche se il client non carica le immagini. Prova il recapito e il pulsante in Gmail e Apple Mail prima di sostituire il template di produzione.
 
+In **Authentication → URL Configuration**, la **Site URL** di produzione deve essere `https://secret-santa-navy-gamma.vercel.app`. Il protocollo conta. Con una Site URL impostata su `http://`, Supabase può scartare il redirect HTTPS e rimandare alla homepage, perdendo l’invito. Il link condiviso resta `/?invito=CODICE`; l’email fa tornare a `/accesso/invito/CODICE`, anche in un browser privo della bozza originale. Mantieni i redirect autorizzati limitati agli ambienti effettivamente usati. [Redirect URL Supabase](https://supabase.com/docs/guides/auth/redirect-urls)
+
 ## Anteprima, collaudo, pubblicazione
 
 1. Su [Vercel → Deployments](https://vercel.com/duccio999s-projects/secret-santa/deployments), filtra il ramo `redesign/sottolalbero-notte-di-natale` e apri **Visit** sul deployment **Preview** che risulta **Ready**. Mantieni le due variabili Supabase esistenti in **Production** e usa un progetto di prova in **Preview**.

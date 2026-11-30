@@ -33,7 +33,7 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
   if (request.method !== "GET" || url.origin !== self.location.origin || request.headers.has("authorization")) return;
 
-  if (request.mode === "navigate" && url.pathname === "/") {
+  if (request.mode === "navigate" && (url.pathname === "/" || url.pathname.startsWith("/accesso/invito/"))) {
     event.respondWith(fetch(request, { cache: "no-store" }).catch(async () => {
       return await caches.match(OFFLINE_PAGE, { cacheName: CACHE })
         || new Response("Sottolalbero · Riconnettiti per continuare.", {

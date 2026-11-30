@@ -92,6 +92,7 @@ test("sei partecipanti con PostgreSQL isolato e callback email simulato", async 
     ).toBeVisible();
     await owner.getByRole("button", { name: "Invita", exact: true }).click();
     const invite = await owner.getByLabel("Link d’invito").inputValue();
+    const inviteCallback = `/accesso/invito/${new URL(invite).searchParams.get("invito")}`;
     expect(
       await owner.getByRole("link", { name: "WhatsApp" }).getAttribute("href"),
     ).toContain(encodeURIComponent(invite));
@@ -103,7 +104,7 @@ test("sei partecipanti con PostgreSQL isolato e callback email simulato", async 
         await page.goto(invite);
         await page.getByLabel("Nome o soprannome").fill(person.name);
         await page.getByRole("button", { name: "Continua con email" }).click();
-        await access(page, index + 1, new URL(invite).search);
+        await access(page, index + 1, inviteCallback);
         await expect(page.getByLabel("Nome o soprannome")).toHaveValue(
           person.name,
         );
@@ -298,7 +299,7 @@ test("sei partecipanti con PostgreSQL isolato e callback email simulato", async 
     await invitationView.goto(invite);
     await invitationView.getByLabel("Nome o soprannome").fill(people[1].name);
     await invitationView.getByRole("button", { name: "Continua con email" }).click();
-    await access(invitationView, 1, new URL(invite).search, secondDevice);
+    await access(invitationView, 1, inviteCallback, secondDevice);
     await expect(secondDevice).toHaveURL(testOrigin + groupPath);
     await secondDevice
       .getByRole("button", { name: "Rivedi il destinatario" })

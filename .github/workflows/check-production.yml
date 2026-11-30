@@ -79,6 +79,28 @@ jobs:
           done
           echo '::notice::Link gruppo e I miei Secret Santa verificati senza sessione sul sito pubblico.'
 
+      - name: Verifica il percorso di ritorno degli inviti
+        shell: bash
+        run: |
+          set -euo pipefail
+          headers="$(mktemp)"
+          trap 'rm -f "$headers"' EXIT
+          for attempt in {1..6}; do
+            if curl --proto '=https' --max-time 15 -fsS \
+              -H 'Cache-Control: no-cache' -D "$headers" -o /dev/null \
+              "${PRODUCTION_URL}accesso/invito/CODICEQA?release=${EXPECTED_SHA}&attempt=${attempt}" &&
+              grep -Fqi "x-sottolalbero-revision: $EXPECTED_SHA" "$headers" &&
+              grep -Fqi 'x-robots-tag: noindex, nofollow' "$headers" &&
+              grep -Fqi 'referrer-policy: no-referrer' "$headers" &&
+              grep -Eqi '^cache-control:.*no-store' "$headers"; then
+              echo '::notice::Callback invito verificato su Vercel con noindex, no-referrer e no-store.'
+              exit 0
+            fi
+            sleep 4
+          done
+          echo '::error::Callback invito o relative intestazioni non verificati.'
+          exit 1
+
       - name: Verifica manifest e service worker sul dominio pubblico
         shell: bash
         run: |
