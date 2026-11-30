@@ -19,9 +19,17 @@
           <tr>
             <td style="padding:28px 24px;">
               <h1 style="margin:0 0 14px;font-family:Georgia,serif;font-weight:normal;font-size:28px;line-height:36px;color:#18392c;">Ci vediamo sotto l’albero.</h1>
-              <p style="margin:0 0 8px;font-size:16px;line-height:25px;">Inserisci questo codice nella schermata di accesso per continuare con il tuo gruppo.</p>
-              <p style="margin:0 0 18px;font-size:28px;line-height:36px;color:#18392c;"><strong>{{ .Token }}</strong></p>
-              <p style="margin:0 0 12px;font-size:16px;line-height:25px;">Puoi accedere anche con il link personale.</p>
+              <p style="margin:0 0 16px;font-size:16px;line-height:25px;">Usa il codice qui sotto per accedere e ritrovare il tuo Secret Santa.</p>
+              <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="background-color:#eee3cb;border:1px solid #dcd2bf;">
+                <tr>
+                  <td align="center" style="padding:16px 12px;color:#18392c;">
+                    <span style="font-size:14px;line-height:22px;">Il tuo codice di accesso</span><br>
+                    <strong style="font-family:Courier New,monospace;font-size:32px;line-height:44px;letter-spacing:4px;">{{ .Token }}</strong>
+                  </td>
+                </tr>
+              </table>
+              <p style="margin:16px 0;font-size:16px;line-height:25px;"><strong>Usi l’app installata?</strong> Apri Sottolalbero dall’icona sulla schermata Home, torna alla schermata di accesso e inserisci il codice direttamente nell’app.</p>
+              <p style="margin:0 0 12px;font-size:16px;line-height:25px;">Per accedere dal browser puoi usare il link personale.</p>
               <table role="presentation" cellspacing="0" cellpadding="0" border="0">
                 <tr>
                   <td bgcolor="#842e3d" style="border-radius:3px;">
