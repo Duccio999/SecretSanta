@@ -31,3 +31,7 @@ La password resta nel secret dell’ambiente GitHub. Nessuna modifica a Vercel, 
 - **In caso di errore:** la transazione viene annullata. Non modificare i permessi per far passare il controllo. Una migrazione futura necessita di revisione, checksum aggiornato e controlli adatti. Un’operazione distruttiva necessita di approvazione esplicita e resta fuori dal runner automatico.
 
 Quando una modifica dell’app dipende da SQL nuovo, pubblica prima il passaggio di migrazione compatibile con la versione corrente e attendi che il workflow abbia successo. Poi integra il codice che ne dipende. Il trigger Vercel su `main` è indipendente dallo stato del job SQL.
+
+## Foto caricata senza collegamento
+
+Il messaggio che invita a riprovare il collegamento senza ricaricare il file raggruppa gli errori `42702`, `PGRST202` e `42883`. Conferma la fase del problema. Per identificare la funzione in uso, leggi l’esito `set_photo` del workflow sul progetto di produzione. Il workflow distingue la versione precedente da quella corretta prima di decidere se eseguire la revisione `202611300001`.
