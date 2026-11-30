@@ -1,56 +1,65 @@
-name: Verifica redirect Supabase in produzione
+name: Verifica callback invito in WebKit
 on:
   push:
     branches: [diagnosi/vercel-foto]
 permissions:
   contents: read
 jobs:
-  public:
+  webkit:
     runs-on: ubuntu-latest
-    timeout-minutes: 2
+    timeout-minutes: 8
+    env:
+      NEXT_PUBLIC_SUPABASE_URL: http://127.0.0.1:3300
+      NEXT_PUBLIC_SUPABASE_ANON_KEY: local-synthetic-browser-key
+      NEXT_PUBLIC_ENABLE_GOOGLE_AUTH: 'true'
+      SOTTOLALBERO_AUTH_E2E: '1'
     steps:
-      - name: Prova solo redirect pubblici con un token volutamente inesistente
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 68256373107db4c3628c2b994bffb704c0d3583e
+          persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: 24
+      - run: npm ci --no-audit --no-fund
+      - run: npx playwright install --with-deps webkit
+      - run: npm run build
+      - name: Prova il link email e il ricaricamento con WebKit
         shell: bash
         run: |
-          python3 - <<'PY'
-          from html.parser import HTMLParser
-          from urllib.error import HTTPError
-          from urllib.parse import urljoin, urlsplit, urlencode, parse_qs
-          from urllib.request import HTTPRedirectHandler, build_opener, urlopen
-          from secrets import token_hex
-          import re
-
-          origin='https://secret-santa-navy-gamma.vercel.app'
-          class Scripts(HTMLParser):
-              def __init__(self): super().__init__(); self.files=set()
-              def handle_starttag(self,tag,attrs):
-                  src=dict(attrs).get('src','')
-                  if tag=='script' and src.startswith('/_next/static/'):
-                      self.files.add(urljoin(origin, src))
-          parser=Scripts()
-          parser.feed(urlopen(origin,timeout=12).read().decode())
-          refs=set()
-          for path in parser.files:
-              refs.update(re.findall(r'https://([a-z0-9]{20})\.supabase\.co\b',urlopen(path,timeout=10).read().decode(errors='replace')))
-          if len(refs)!=1: raise SystemExit('Backend pubblico non univoco')
-          backend='https://'+refs.pop()+'.supabase.co/auth/v1/verify'
-          class NoRedirect(HTTPRedirectHandler):
-              def redirect_request(self,*args,**kwargs): return None
-          opener=build_opener(NoRedirect())
-          for label,target in [('query',origin+'/?invito=CODICEQA'),('percorso',origin+'/accesso/invito/CODICEQA'),('origine estranea','https://example.invalid/callback')]:
-              url=backend+'?'+urlencode({'token':token_hex(28),'type':'magiclink','redirect_to':target})
-              try:
-                  with opener.open(url,timeout=10) as response:
-                      status=response.status; location=response.headers.get('Location','')
-              except HTTPError as error:
-                  status=error.code; location=error.headers.get('Location','')
-              result=urlsplit(location)
-              error_code=parse_qs(result.fragment).get('error_code',['assente'])[0]
-              wanted=urlsplit(target)
-              print(f'::notice::Redirect {label}: HTTP {status}, schema={result.scheme}, root={not result.path or result.path=="/"}, percorso previsto={result.path==wanted.path}, invito mantenuto={parse_qs(result.query).get("invito")==["CODICEQA"]}, dominio Sottolalbero={result.netloc==urlsplit(origin).netloc}, codice={error_code if error_code=="otp_expired" else "altro"}.')
-          try:
-              with urlopen('https://api.mail.tm/domains',timeout=8) as response:
-                  print('::notice::API casella privata di prova disponibile:', response.status==200)
-          except OSError:
-              print('::notice::API casella privata di prova non raggiungibile.')
-          PY
+          set -euo pipefail
+          cat > playwright.webkit.config.ts <<'CONFIG'
+          import { defineConfig, devices } from '@playwright/test';
+          import local from './playwright.config';
+          export default defineConfig({
+            ...local,
+            use: { baseURL: 'http://127.0.0.1:3300' },
+            projects: [{ name: 'WebKit iPhone', use: devices['iPhone 13'] }],
+          });
+          CONFIG
+          cat > tests/e2e/webkit-session.spec.ts <<'TEST'
+          import { expect, test } from '@playwright/test';
+          import { mockInboxLink, people, testOrigin } from './fixtures/postgres';
+          test('callback email, gruppo a ricaricamento e profilo in WebKit', async ({ page }) => {
+            const viewer = people[0];
+            const id = '90000000-0000-4000-8000-000000000011';
+            const group = { id, name: 'Natale WebKit', exchange_date: '2027-12-24', budget: 25,
+              location: '', description: '', rules: '', invite_code: 'QA2027', organizer_id: viewer.id, status: 'open' };
+            await page.route('**/auth/v1/user', (route) => route.fulfill({ json: viewer }));
+            await page.route('**/rest/v1/events?*', async (route) => {
+              expect(route.request().headers().authorization?.split('.')).toHaveLength(3);
+              await route.fulfill({ json: [group] });
+            });
+            await page.route('**/rest/v1/rpc/**', (route) => route.fulfill({ json: route.request().url().endsWith('group_members') ? [] : null }));
+            await page.goto(mockInboxLink(`${testOrigin}/accesso/invito/QA2027`, viewer));
+            await expect(page).toHaveURL(`${testOrigin}/?gruppo=${id}`);
+            await expect(page.getByRole('heading', { name: 'Natale WebKit' })).toBeVisible();
+            await page.reload();
+            await expect(page.getByRole('heading', { name: 'Natale WebKit' })).toBeVisible();
+            await expect(page.getByLabel('La tua email')).toHaveCount(0);
+            await page.getByRole('button', { name: 'I miei Secret Santa' }).click();
+            await expect(page.getByText(viewer.email)).toBeVisible();
+          });
+          TEST
+          npm run test:e2e -- --config=playwright.webkit.config.ts --reporter=line auth.spec.ts webkit-session.spec.ts
+          echo '::notice::WebKit con profilo iPhone: callback email, invito, rinnovo della navigazione e profilo verificati con Auth simulata.'
