@@ -36,7 +36,7 @@ export const supabase =
       })
     : null;
 
-export async function sendMagicLink(email: string, redirect: string) {
+export async function sendAccessEmail(email: string, redirect: string) {
   if (!supabase || emailAttempt) throw Error("Email request unavailable");
   const attempt: EmailAttempt = {};
   emailAttempt = attempt;

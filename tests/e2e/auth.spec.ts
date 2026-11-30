@@ -13,7 +13,7 @@ test.describe("accesso con Auth simulata e richieste contate", () => {
     await page.getByLabel("La tua email").fill("ada@example.test");
   }
 
-  test("un invio, conferma e nuovo link solo su richiesta esplicita", async ({
+  test("un invio, conferma e nuova email solo su richiesta esplicita", async ({
     page,
   }) => {
     let sends = 0;
@@ -42,10 +42,10 @@ test.describe("accesso con Auth simulata e richieste contate", () => {
     expect(sends).toBe(1);
     await expect(page.getByText(/Spam o Indesiderata/)).toBeVisible();
     await expect(
-      page.getByRole("button", { name: "Invia un nuovo link" }),
+      page.getByRole("button", { name: "Invia una nuova email" }),
     ).toHaveCount(0);
     await page.getByRole("button", { name: "Non trovi l’email?" }).click();
-    await page.getByRole("button", { name: "Invia un nuovo link" }).click();
+    await page.getByRole("button", { name: "Invia una nuova email" }).click();
     await expect.poll(() => sends).toBe(2);
   });
 
@@ -68,25 +68,68 @@ test.describe("accesso con Auth simulata e richieste contate", () => {
       });
     });
     await enterInvite(page);
-    const send = page.getByRole("button", { name: "Invia il link di accesso" });
+    const send = page.getByRole("button", { name: "Invia l’email di accesso" });
     await send.click();
     await expect(
       page.getByRole("alert").filter({ hasText: "temporaneamente al limite" }),
     ).toBeVisible();
     await expect(page.getByText("email rate limit exceeded")).toHaveCount(0);
     await expect(
-      page.getByText(/Puoi richiedere un altro link tra/),
+      page.getByText(/Puoi richiedere un’altra email tra/),
     ).toHaveCount(0);
     await send.click();
     await expect(send).toBeDisabled();
     await expect(
-      page.getByText(/Puoi richiedere un altro link tra/),
+      page.getByText(/Puoi richiedere un’altra email tra/),
     ).toBeVisible();
     await expect(send).toBeEnabled({ timeout: 7000 });
     expect(sends).toBe(2);
     await page.getByRole("button", { name: "Torna al modulo" }).click();
     await expect(page.getByLabel("Codice d’invito")).toHaveValue("INVITO123");
     await expect(page.getByLabel("Nome o soprannome")).toHaveValue("Ada");
+  });
+
+  test("un codice scaduto preserva l’invito e consente di riprovare senza un nuovo invio", async ({ page }) => {
+    let sends = 0;
+    const verifications: string[] = [];
+    await page.route("**/auth/v1/otp?*", (route) => {
+      sends++;
+      return route.fulfill({ json: {}, headers: { "retry-after": "60" } });
+    });
+    await page.route("**/auth/v1/verify", (route) => {
+      const { token, email, type } = route.request().postDataJSON();
+      expect(email).toBe("ada@example.test");
+      expect(type).toBe("email");
+      verifications.push(token);
+      return route.fulfill({
+        status: 403,
+        headers: { "x-supabase-api-version": "2024-01-01" },
+        json: { code: "otp_expired", msg: "private_text" },
+      });
+    });
+    await enterInvite(page);
+    await page.getByRole("button", { name: "Invia l’email di accesso" }).click();
+    await expect(page.getByText(/Puoi richiedere un’altra email tra/)).toBeVisible();
+    const code = page.getByLabel("Codice di accesso");
+    await expect(code).toHaveAttribute("inputmode", "numeric");
+    await expect(code).toHaveAttribute("autocomplete", "one-time-code");
+    await code.fill("001 234");
+    await page.getByRole("button", { name: "Verifica il codice" }).click();
+    await expect(page.getByRole("alert").filter({ hasText: "Codice non valido, scaduto o già usato" })).toBeVisible();
+    await expect(page.getByText("private_text")).toHaveCount(0);
+    await expect(page).toHaveURL(/\?invito=INVITO123$/);
+    await page.reload();
+    await page.getByRole("button", { name: "Continua con email" }).click();
+    await page.getByRole("button", { name: "Ho già un codice" }).click();
+    await page.getByLabel("La tua email").fill("ada@example.test");
+    await code.fill("987654");
+    await page.getByRole("button", { name: "Verifica il codice" }).click();
+    await expect.poll(() => verifications).toEqual(["001234", "987654"]);
+    expect(sends).toBe(1);
+    await page.getByRole("button", { name: "Torna al modulo" }).click();
+    await expect(page.getByLabel("Codice d’invito")).toHaveValue("INVITO123");
+    await expect(page.getByLabel("Nome o soprannome")).toHaveValue("Ada");
+    await expect(page.getByRole("heading", { name: "Porta il Natale con te." })).toHaveCount(0);
   });
 
   test("il callback scaduto si riprende e Google mantiene l’invito", async ({
@@ -126,7 +169,7 @@ test.describe("accesso con Auth simulata e richieste contate", () => {
     await page.goto("/accesso/invito/ABCD1234?invito=ALTERATO&next=https%3A%2F%2Fexample.invalid#error=access_denied&error_code=otp_expired");
     await expect(page.getByRole("alert").filter({ hasText: "Il link è scaduto" })).toBeVisible();
     await page.getByLabel("La tua email").fill("ada@example.test");
-    await page.getByRole("button", { name: "Invia il link di accesso" }).click();
+    await page.getByRole("button", { name: "Invia l’email di accesso" }).click();
     await expect(page.getByRole("heading", { name: "Controlla la tua email." })).toBeVisible();
     expect(destination).toBe(new URL("/accesso/invito/ABCD1234", page.url()).href);
     await page.getByRole("button", { name: "Torna al modulo" }).click();

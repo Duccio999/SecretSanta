@@ -3,6 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
+  fixtureEmailCode,
   installGateway,
   mockInboxLink,
   people,
@@ -12,7 +13,7 @@ import {
   type RefreshFixture,
 } from "./fixtures/postgres";
 
-test("sei partecipanti con PostgreSQL isolato e callback email simulato", async ({
+test("sei partecipanti con PostgreSQL isolato e accesso email simulato", async ({
   browser,
 }, info) => {
   test.skip(
@@ -36,18 +37,23 @@ test("sei partecipanti con PostgreSQL isolato e callback email simulato", async 
     await installGateway(context, inbox, photos);
     return context.newPage();
   }
-  async function access(page: Page, index: number, expected: string, destination = page) {
+  async function requestEmail(page: Page, index: number, expected: string) {
     const person = people[index];
     await page.getByLabel("La tua email").fill(person.email);
     await page
-      .getByRole("button", { name: "Invia il link di accesso" })
+      .getByRole("button", { name: "Invia l’email di accesso" })
       .click();
     await expect(
       page.getByRole("heading", { name: "Controlla la tua email." }),
     ).toBeVisible();
     const redirect = inbox.get(person.email)!;
     expect(redirect).toContain(expected);
-    await destination.goto(mockInboxLink(redirect, person));
+    return redirect;
+  }
+
+  async function access(page: Page, index: number, expected: string, destination = page) {
+    const redirect = await requestEmail(page, index, expected);
+    await destination.goto(mockInboxLink(redirect, people[index]));
   }
 
   async function openProfile() {
@@ -104,7 +110,15 @@ test("sei partecipanti con PostgreSQL isolato e callback email simulato", async 
         await page.goto(invite);
         await page.getByLabel("Nome o soprannome").fill(person.name);
         await page.getByRole("button", { name: "Continua con email" }).click();
-        await access(page, index + 1, inviteCallback);
+        if (index === 0) {
+          await requestEmail(page, index + 1, inviteCallback);
+          await page.getByLabel("Codice di accesso").fill(fixtureEmailCode);
+          await page.getByRole("button", { name: "Verifica il codice" }).click();
+          await expect(page.getByRole("button", { name: "Entra nel gruppo" })).toBeVisible();
+          await expect(page).toHaveURL(invite);
+        } else {
+          await access(page, index + 1, inviteCallback);
+        }
         await expect(page.getByLabel("Nome o soprannome")).toHaveValue(
           person.name,
         );

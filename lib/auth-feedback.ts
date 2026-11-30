@@ -48,7 +48,7 @@ export function describeAuthFailure(
     const until = Math.max(now + Number(seconds[1]) * 1000, retryAt ?? 0);
     return {
       message:
-        "Hai già richiesto un link per questo indirizzo. Controlla l’email precedente, anche nello spam.",
+        "Hai già richiesto un’email per questo indirizzo. Controlla il messaggio precedente, anche nello spam.",
       cooldown: { scope: "email", until },
     };
   }
@@ -59,14 +59,14 @@ export function describeAuthFailure(
   ) {
     return {
       message:
-        "Gli invii email sono temporaneamente al limite. Se hai già ricevuto un link, usa quello. Altrimenti riprova più tardi.",
+        "Gli invii email sono temporaneamente al limite. Puoi usare il codice o il link già ricevuto, oppure riprovare più tardi.",
       cooldown: retryAt ? { scope: "project", until: retryAt } : undefined,
     };
   }
   if (info.status === 429 || code === "over_request_rate_limit") {
     return {
       message:
-        "Ci sono troppe richieste di accesso in questo momento. Usa un link già ricevuto oppure riprova più tardi.",
+        "Ci sono troppe richieste di accesso in questo momento. Usa il codice o il link già ricevuto oppure riprova più tardi.",
       cooldown: retryAt ? { scope: "project", until: retryAt } : undefined,
     };
   }

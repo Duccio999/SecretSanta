@@ -33,7 +33,7 @@ import {
   supabase,
   configured,
   googleEnabled,
-  sendMagicLink,
+  sendAccessEmail,
 } from "@/lib/supabase";
 import {
   describeAuthFailure,
@@ -144,12 +144,12 @@ export default function Sottolalbero({ initialRoute }: { initialRoute: Route }) 
   const [avatar, setAvatar] = useState("🎄");
   const [draft, setDraft] = useState<FormDraft>({});
   const [intent, setIntent] = useState<Intent>("");
-  const [lastLink, setLastLink] = useState<{
+  const [lastEmail, setLastEmail] = useState<{
     email: string;
     context: string;
   }>();
   const [authFeedback, setAuthFeedback] = useState<string>();
-  const [authPending, setAuthPending] = useState<"email" | "google" | null>(
+  const [authPending, setAuthPending] = useState<"email" | "google" | "verify" | null>(
     null,
   );
   const pendingAccess = useRef(false);
@@ -239,7 +239,7 @@ export default function Sottolalbero({ initialRoute }: { initialRoute: Route }) 
         signedPhotos.current.clear();
         setLoadedGroup("");
         setMine([]);
-        setLastLink(undefined);
+        setLastEmail(undefined);
         setEmail("");
         setMembers((previous) => previous === demoMembers ? previous : []);
         setResult(null);
@@ -583,7 +583,7 @@ export default function Sottolalbero({ initialRoute }: { initialRoute: Route }) 
     ? routePath({ kind: "join", invite: normalizeInvite(code) })
     : routePath(route);
   const sentEmail =
-    lastLink?.context === accessContext ? lastLink.email : undefined;
+    lastEmail?.context === accessContext ? lastEmail.email : undefined;
 
   function accessRedirect() {
     const path = intent === "join" || route.kind === "join"
@@ -600,7 +600,7 @@ export default function Sottolalbero({ initialRoute }: { initialRoute: Route }) 
   }
 
   async function runAccess(
-    method: "email" | "google",
+    method: "email" | "google" | "verify",
     request: () => Promise<void>,
   ) {
     if (pendingAccess.current) return;
@@ -624,7 +624,7 @@ export default function Sottolalbero({ initialRoute }: { initialRoute: Route }) 
     if (!supabase || !address || currentDeadline(address) > Date.now()) return;
 
     await runAccess("email", async () => {
-      const { error, retryAt } = await sendMagicLink(address, accessRedirect());
+      const { error, retryAt } = await sendAccessEmail(address, accessRedirect());
       if (error) {
         const feedback = describeAuthFailure(error, retryAt);
         if (feedback.cooldown?.scope === "project")
@@ -641,7 +641,27 @@ export default function Sottolalbero({ initialRoute }: { initialRoute: Route }) 
           : 0);
       if (serverDeadline)
         retryAfter.current.byEmail.set(address, serverDeadline);
-      setLastLink({ email: address, context: accessContext });
+      setLastEmail({ email: address, context: accessContext });
+    });
+  }
+
+  async function verifyEmailCode(token: string) {
+    const client = supabase;
+    const address = sentEmail || normalizedEmail;
+    if (!client || !address || !/^[0-9]{6,10}$/.test(token)) return;
+    await runAccess("verify", async () => {
+      const { error } = await client.auth.verifyOtp({
+        email: address,
+        token,
+        type: "email",
+      });
+      if (error?.code === "otp_expired") {
+        setAuthFeedback(
+          "Codice non valido, scaduto o già usato. Controlla l’ultima email o richiedine una nuova.",
+        );
+      } else if (error) {
+        throw error;
+      }
     });
   }
 
@@ -1446,9 +1466,10 @@ export default function Sottolalbero({ initialRoute }: { initialRoute: Route }) 
                 configured={configured}
                 googleEnabled={googleEnabled}
                 onSubmit={login}
+                onVerify={verifyEmailCode}
                 onGoogle={loginWithGoogle}
                 onChangeAddress={() => {
-                  setLastLink(undefined);
+                  setLastEmail(undefined);
                   setAuthFeedback(undefined);
                 }}
                 onBack={intent ? () => setModal(intent) : undefined}

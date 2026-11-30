@@ -49,7 +49,7 @@ Tocca **Save** e verifica il limite orario in **Authentication → Rate Limits**
 | --- | --- |
 | Magic link + SMTP | Mantiene l’accesso senza password e il recupero da un secondo dispositivo. Resta l’alternativa principale per chi non usa Google. |
 | Google | Non consuma invii SMTP ed è rapido per chi ha una sessione Google. Se la webview di WhatsApp blocca OAuth, si può aprire l’invito in Safari o Chrome. |
-| OTP via email | Evita il cambio di browser e l’eventuale consumo del link da parte di un filtro. Usa comunque lo stesso SMTP e le sue quote. Richiederebbe un secondo passaggio per immettere il codice. |
+| OTP via email | Consente di accedere dalla PWA installata inserendo il codice ricevuto per email. Usa lo stesso SMTP, le sue quote e la stessa richiesta di accesso del magic link. |
 | Ospite con collegamento | Riduce l’attrito iniziale, ma prima del collegamento non permette di recuperare l’identità se l’utente perde la sessione originaria. |
 | Password, passkey o SMS | La password aumenta i passaggi di registrazione e recupero. La passkey richiede progettare bootstrap e recupero. Gli SMS richiedono un fornitore e introducono costi. |
 
@@ -65,7 +65,9 @@ Tocca **Save** e verifica il limite orario in **Authentication → Rate Limits**
 
 ## Email personalizzata
 
-In **Authentication → Email → Templates**, applica [il template](email/accesso.html) sia a **Confirm signup** sia a **Magic Link**, con oggetto **Il tuo link per entrare in Sottolalbero**. Copia il file HTML integrale. Conserva `{{ .ConfirmationURL }}`, che è il link di verifica con il ritorno all’invito. Il logo PNG viene servito dal dominio di produzione dopo il deploy. Il nome del sito resta visibile anche se il client non carica le immagini. Prova il recapito e il pulsante in Gmail e Apple Mail prima di sostituire il template di produzione.
+In **Authentication → Email → Templates**, apri e salva sia **Confirm signup** per i nuovi utenti, sia **Magic Link** per gli utenti già registrati. Puoi usare [il template completo](email/accesso.html) con oggetto **Il tuo accesso a Sottolalbero**. Per conservare i testi già in uso, aggiungi nel campo **Message** di ciascun modello `<p>Il tuo codice di accesso è <strong>{{ .Token }}</strong>.</p>` e mantieni il link `{{ .ConfirmationURL }}`, che include il ritorno all’invito. Questa configurazione non richiede modifiche a SMTP o RLS. [Codici email Supabase](https://supabase.com/docs/guides/auth/auth-email-passwordless)
+
+Dall’icona della PWA su iPhone, apri **Accedi**, richiedi l’email, quindi inserisci il codice nella PWA. Se hai già ricevuto il codice, scegli **Ho già un codice** e inserisci anche l’indirizzo a cui è stato spedito. Per collaudare entrambi i modelli, prova con un indirizzo nuovo da un invito e con un indirizzo già registrato. Dopo aver verificato il codice, si può continuare l’iscrizione oppure tornare direttamente al gruppo se si è già membri.
 
 In **Authentication → URL Configuration**, la **Site URL** di produzione deve essere `https://secret-santa-navy-gamma.vercel.app`. Il protocollo conta. Con una Site URL impostata su `http://`, Supabase può scartare il redirect HTTPS e rimandare alla homepage, perdendo l’invito. Il link condiviso resta `/?invito=CODICE`; l’email fa tornare a `/accesso/invito/CODICE`, anche in un browser privo della bozza originale. Mantieni i redirect autorizzati limitati agli ambienti effettivamente usati. [Redirect URL Supabase](https://supabase.com/docs/guides/auth/redirect-urls)
 

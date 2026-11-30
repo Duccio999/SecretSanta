@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Il tuo link per entrare in Sottolalbero</title>
+  <title>Il tuo accesso a Sottolalbero</title>
 </head>
 <body style="margin:0;padding:0;background-color:#f3ebdc;color:#18392c;font-family:Arial,sans-serif;">
   <table role="presentation" width="100%" cellspacing="0" cellpadding="0" border="0" style="width:100%;background-color:#f3ebdc;">
@@ -19,7 +19,9 @@
           <tr>
             <td style="padding:28px 24px;">
               <h1 style="margin:0 0 14px;font-family:Georgia,serif;font-weight:normal;font-size:28px;line-height:36px;color:#18392c;">Ci vediamo sotto l’albero.</h1>
-              <p style="margin:0 0 18px;font-size:16px;line-height:25px;">Usa questo link personale per accedere a Sottolalbero e continuare con il tuo gruppo.</p>
+              <p style="margin:0 0 8px;font-size:16px;line-height:25px;">Inserisci questo codice nella schermata di accesso per continuare con il tuo gruppo.</p>
+              <p style="margin:0 0 18px;font-size:28px;line-height:36px;color:#18392c;"><strong>{{ .Token }}</strong></p>
+              <p style="margin:0 0 12px;font-size:16px;line-height:25px;">Puoi accedere anche con il link personale.</p>
               <table role="presentation" cellspacing="0" cellpadding="0" border="0">
                 <tr>
                   <td bgcolor="#842e3d" style="border-radius:3px;">
@@ -27,7 +29,7 @@
                   </td>
                 </tr>
               </table>
-              <p style="margin:21px 0 0;font-size:14px;line-height:22px;color:#52665a;">Il link è personale e utilizzabile una sola volta. Se non hai richiesto l’accesso, puoi ignorare questo messaggio.</p>
+              <p style="margin:21px 0 0;font-size:14px;line-height:22px;color:#52665a;">Codice e link sono personali. Dopo l’accesso, il messaggio non è più utilizzabile. Se non hai richiesto l’accesso, puoi ignorarlo.</p>
               <p style="margin:13px 0 0;font-size:14px;line-height:22px;color:#52665a;">Se il pulsante non si apre, usa questo <a href="{{ .ConfirmationURL }}" style="color:#652231;text-decoration:underline;">link alternativo di accesso</a>.</p>
             </td>
           </tr>

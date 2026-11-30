@@ -7,10 +7,11 @@ type AccessProps = {
   sentEmail?: string;
   feedback?: string;
   retryAt?: number;
-  pending: "email" | "google" | null;
+  pending: "email" | "google" | "verify" | null;
   configured: boolean;
   googleEnabled: boolean;
   onSubmit: (event: FormEvent<HTMLFormElement>) => void;
+  onVerify: (token: string) => void;
   onGoogle: () => void;
   onChangeAddress: () => void;
   onBack?: () => void;
@@ -26,11 +27,15 @@ export default function AuthAccess({
   configured,
   googleEnabled,
   onSubmit,
+  onVerify,
   onGoogle,
   onChangeAddress,
   onBack,
 }: AccessProps) {
   const [helpOpen, setHelpOpen] = useState(false);
+  const [hasCode, setHasCode] = useState(false);
+  const [token, setToken] = useState("");
+  const enterCode = Boolean(sentEmail) || hasCode;
   const [now, setNow] = useState(() => Date.now());
   const remaining = Math.max(0, Math.ceil(((retryAt ?? 0) - now) / 1000));
 
@@ -48,7 +53,7 @@ export default function AuthAccess({
 
   const countdown = remaining > 0 && (
     <p className="access-retry">
-      Puoi richiedere un altro link tra{" "}
+      Puoi richiedere un’altra email tra{" "}
       <strong>
         {Math.floor(remaining / 60)}:{String(remaining % 60).padStart(2, "0")}
       </strong>
@@ -72,11 +77,11 @@ export default function AuthAccess({
       <p role={sentEmail ? "status" : undefined}>
         {sentEmail ? (
           <>
-            Abbiamo richiesto un link per <strong>{sentEmail}</strong>. Aprilo
-            per continuare.
+            Abbiamo richiesto un’email per <strong>{sentEmail}</strong>. Se contiene un codice,
+            inseriscilo qui. Puoi usare anche il link nel messaggio.
           </>
         ) : (
-          "Riceverai un link per accedere senza password."
+          "Accedi con l’email, senza password."
         )}
       </p>
       {feedback && (
@@ -84,7 +89,14 @@ export default function AuthAccess({
           {feedback}
         </p>
       )}
-      <form onSubmit={onSubmit} aria-busy={pending === "email"}>
+      <form
+        onSubmit={(event) => {
+          if (!enterCode) return onSubmit(event);
+          event.preventDefault();
+          onVerify(token);
+        }}
+        aria-busy={pending === "email" || pending === "verify"}
+      >
         {!sentEmail && (
           <label>
             La tua email
@@ -99,50 +111,73 @@ export default function AuthAccess({
             />
           </label>
         )}
-        {sentEmail && (
+        {enterCode ? (
           <>
-            <p className="access-help">
-              Se non trovi il messaggio, cerca “Sottolalbero” e controlla Spam o
-              Indesiderata.
-            </p>
-            <button
-              type="button"
-              className="text-button"
-              aria-expanded={helpOpen}
-              onClick={() => setHelpOpen(!helpOpen)}
-            >
-              {helpOpen ? "Chiudi aiuto per l’email" : "Non trovi l’email?"}
+            <label>
+              Codice di accesso
+              <input
+                type="text"
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                autoCapitalize="none"
+                spellCheck={false}
+                pattern="[0-9]{6,10}"
+                required
+                disabled={pending !== null}
+                value={token}
+                onChange={(event) => setToken(event.target.value.replace(/\D/g, "").slice(0, 10))}
+              />
+            </label>
+            <button className="primary" disabled={!configured || pending !== null}>
+              {pending === "verify" ? "Verifica in corso…" : "Verifica il codice"}
             </button>
-            {helpOpen && (
-              <p className="access-help">
-                Controlla l’indirizzo qui sopra. Se è corretto e il messaggio
-                non arriva, puoi chiedere un nuovo link.
-              </p>
-            )}
+          </>
+        ) : (
+          <>
+            {countdown}
+            <button className="primary" disabled={!configured || pending !== null || remaining > 0}>
+              {pending === "email" ? "Invio in corso…" : "Invia l’email di accesso"} <Mail size={17} />
+            </button>
           </>
         )}
-        {countdown}
-        {(!sentEmail || helpOpen) && (
+      </form>
+      {sentEmail && (
+        <form onSubmit={onSubmit} aria-busy={pending === "email"}>
+          <p className="access-help">
+            Se non trovi il messaggio, controlla Spam o Indesiderata.
+          </p>
+          <button type="button" className="text-button" aria-expanded={helpOpen} onClick={() => setHelpOpen(!helpOpen)}>
+            {helpOpen ? "Chiudi aiuto per l’email" : "Non trovi l’email?"}
+          </button>
+          {countdown}
+          {helpOpen && (
+            <button className="secondary" disabled={!configured || pending !== null || remaining > 0}>
+              {pending === "email" ? "Invio in corso…" : "Invia una nuova email"}
+            </button>
+          )}
+        </form>
+      )}
+      <div className="access-actions">
+        {!sentEmail && configured && (
           <button
-            className="primary"
-            disabled={!configured || pending !== null || remaining > 0}
+            className="text-button"
+            disabled={pending !== null}
+            onClick={() => {
+              setHasCode(!hasCode);
+              setToken("");
+            }}
           >
-            {pending === "email"
-              ? "Invio in corso…"
-              : sentEmail
-                ? "Invia un nuovo link"
-                : "Invia il link di accesso"}{" "}
-            <Mail size={17} />
+            {hasCode ? "Richiedi l’email di accesso" : "Ho già un codice"}
           </button>
         )}
-      </form>
-      <div className="access-actions">
         {sentEmail && (
           <button
             className="text-button"
             disabled={pending !== null}
             onClick={() => {
               setHelpOpen(false);
+              setHasCode(false);
+              setToken("");
               onChangeAddress();
             }}
           >

@@ -9,6 +9,7 @@ export const testOrigin = "http://127.0.0.1:3300";
 export const dbName = "sottolalbero_browser_qa";
 const postgrestOrigin = "http://127.0.0.1:3311";
 const fixtureKey = "only-a-local-fixture-signing-key-40-bytes";
+export const fixtureEmailCode = "012345";
 export const people = Array.from({ length: 7 }, (_, index) => ({
   id: "90000000-0000-4000-8000-" + String(index + 1).padStart(12, "0"),
   name: ["Arianna", "Bruno", "Chiara", "Diego", "Elisa", "Fabio", "Estraneo"][
@@ -132,6 +133,18 @@ export async function installGateway(
         return result({ msg: "Unknown test account" }, 400);
       inbox.set(body.email, redirect);
       return result({});
+    }
+    if (url.pathname === "/auth/v1/verify") {
+      const person = people.find(({ email }) => email === body.email);
+      if (!person || body.token !== fixtureEmailCode || body.type !== "email" || !inbox.delete(person.email))
+        return result({ error_code: "otp_expired" }, 403);
+      return result({
+        access_token: testAccessToken(person),
+        refresh_token: `test-refresh:${person.id}`,
+        token_type: "bearer",
+        expires_in: 3600,
+        user: { id: person.id, email: person.email, aud: "authenticated" },
+      });
     }
     if (url.pathname === "/auth/v1/token" && url.searchParams.get("grant_type") === "refresh_token") {
       const token: string = body.refresh_token ?? "";
