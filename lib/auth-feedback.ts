@@ -1,7 +1,45 @@
+export type AuthPause = { until: number; local?: boolean };
+
 export type AuthFeedback = {
   message: string;
-  cooldown?: { scope: "project" | "email"; until: number };
+  expired?: boolean;
+  cooldown?: AuthPause & { scope: "project" | "email" | "verification" };
 };
+
+export type SendPauses = { project?: AuthPause; emails: Map<string, AuthPause> };
+const sendPauseKey = "sottolalbero:send-pauses";
+
+function activePause(value: unknown, now: number): value is AuthPause {
+  return Boolean(value && typeof value === "object" && "until" in value &&
+    typeof value.until === "number" && Number.isFinite(value.until) && value.until > now);
+}
+
+export function readSendPauses(): SendPauses {
+  const now = Date.now();
+  try {
+    const saved = JSON.parse(sessionStorage.getItem(sendPauseKey) || "null");
+    const emails = new Map<string, AuthPause>();
+    if (Array.isArray(saved?.emails)) {
+      for (const entry of saved.emails) {
+        if (Array.isArray(entry) && typeof entry[0] === "string" && activePause(entry[1], now))
+          emails.set(entry[0], entry[1]);
+      }
+    }
+    return { project: activePause(saved?.project, now) ? saved.project : undefined, emails };
+  } catch {
+    return { emails: new Map() };
+  }
+}
+
+export function saveSendPauses(pauses: SendPauses) {
+  try {
+    const now = Date.now();
+    sessionStorage.setItem(sendPauseKey, JSON.stringify({
+      project: activePause(pauses.project, now) ? pauses.project : undefined,
+      emails: [...pauses.emails].filter(([, pause]) => activePause(pause, now)),
+    }));
+  } catch {}
+}
 
 type Failure = {
   code?: string;
@@ -28,52 +66,58 @@ export function emailCooldownFromEnv(value?: string): number {
     Number.isSafeInteger(Number(value)) &&
     Number(value) <= 86400
     ? Number(value)
-    : 0;
+    : 60;
 }
 
 export function describeAuthFailure(
   error: unknown,
   retryAt?: number,
   now = Date.now(),
+  action: "send" | "verify" | "link" = "link",
 ): AuthFeedback {
   const info: Failure =
     typeof error === "object" && error !== null ? error : {};
   const code = typeof info.code === "string" ? info.code : "";
-  const detail = typeof info.message === "string" ? info.message : "";
+  const detail = typeof info.message === "string" ? info.message.trim() : "";
   // GoTrue returns this wording for a resend inside the address-specific interval.
   const seconds = detail.match(
     /^For security purposes, you can only request this after (\d+) seconds?\.?$/i,
   );
-  if (seconds) {
+  if (seconds && action !== "verify") {
     const until = Math.max(now + Number(seconds[1]) * 1000, retryAt ?? 0);
     return {
       message:
-        "Hai già richiesto un’email per questo indirizzo. Controlla il messaggio precedente, anche nello spam.",
+        "Devi attendere prima di chiedere un’altra email per questo indirizzo. Puoi ancora usare il codice dell’ultimo messaggio, se è valido.",
       cooldown: { scope: "email", until },
     };
   }
 
-  if (
+  const emailLimit =
     code === "over_email_send_rate_limit" ||
-    /email rate limit exceeded/i.test(detail)
-  ) {
+    /email rate limit exceeded/i.test(detail);
+  if (emailLimit || info.status === 429 || code === "over_request_rate_limit") {
+    const pause = retryAt && retryAt > now
+      ? { until: retryAt }
+      : { until: now + 30_000, local: true };
+    if (action === "verify") {
+      return {
+        message: "Ci sono troppe verifiche ravvicinate. Attendi prima di riprovare con il codice che hai ricevuto.",
+        cooldown: { ...pause, scope: "verification" },
+      };
+    }
     return {
-      message:
-        "Gli invii email sono temporaneamente al limite. Puoi usare il codice o il link già ricevuto, oppure riprovare più tardi.",
-      cooldown: retryAt ? { scope: "project", until: retryAt } : undefined,
-    };
-  }
-  if (info.status === 429 || code === "over_request_rate_limit") {
-    return {
-      message:
-        "Ci sono troppe richieste di accesso in questo momento. Usa il codice o il link già ricevuto oppure riprova più tardi.",
-      cooldown: retryAt ? { scope: "project", until: retryAt } : undefined,
+      message: emailLimit
+        ? "Gli invii email sono temporaneamente al limite. Puoi ancora usare il codice dell’ultimo messaggio, se è valido."
+        : "Ci sono troppe richieste di accesso in questo momento. Attendi prima di richiedere un’altra email.",
+      cooldown: { ...pause, scope: "project" },
     };
   }
   if (code === "otp_expired") {
     return {
-      message:
-        "Il link è scaduto o è già stato usato. Chiedine uno nuovo per continuare.",
+      expired: true,
+      message: action === "verify"
+        ? "Codice non valido, scaduto o già usato. Se sono arrivate più email, usa il codice dell’ultima richiesta o chiedine uno nuovo."
+        : "Il link è scaduto o è già stato usato. Puoi richiedere una nuova email per continuare.",
     };
   }
   if (

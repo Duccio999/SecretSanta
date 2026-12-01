@@ -35,7 +35,7 @@ async function main() {
 
   const before = await authConfig("GET");
   const setting = (key) => Number.isSafeInteger(before[key]) ? before[key] : "non esposto";
-  notice(`Parametri Auth produzione: scadenza OTP=${setting("mailer_otp_exp")} s, lunghezza=${setting("mailer_otp_length")}, intervallo email=${setting("smtp_max_frequency")} s, invii email/h=${setting("rate_limit_email_sent")}, richieste OTP/h per IP=${setting("rate_limit_otp")}, verifiche/h per IP=${setting("rate_limit_verify")}.`);
+  notice(`Parametri Auth produzione: scadenza OTP=${setting("mailer_otp_exp")} s, lunghezza=${setting("mailer_otp_length")}, intervallo email=${setting("smtp_max_frequency")} s, invii email/h=${setting("rate_limit_email_sent")}, richieste OTP/5 min per IP=${setting("rate_limit_otp")}, verifiche/5 min per IP=${setting("rate_limit_verify")}.`);
   const templateVariables = {
     code: /{{\s*\.Token\s*}}/,
     link: /{{\s*\.ConfirmationURL\s*}}/,

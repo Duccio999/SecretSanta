@@ -16,6 +16,7 @@ test.describe("accesso con Auth simulata e richieste contate", () => {
   test("un invio, conferma e nuova email solo su richiesta esplicita", async ({
     page,
   }) => {
+    await page.clock.install();
     let sends = 0;
     await page.route("**/auth/v1/otp?*", async (route) => {
       const redirect = new URL(route.request().url()).searchParams.get(
@@ -45,13 +46,21 @@ test.describe("accesso con Auth simulata e richieste contate", () => {
       page.getByRole("button", { name: "Invia una nuova email" }),
     ).toHaveCount(0);
     await page.getByRole("button", { name: "Non trovi l’email?" }).click();
-    await page.getByRole("button", { name: "Invia una nuova email" }).click();
+    const resend = page.getByRole("button", { name: "Invia una nuova email" });
+    await page.getByLabel("Codice di accesso").fill("001234");
+    await expect(resend).toBeDisabled();
+    await expect(resend).toHaveText(/· (?:1:00|0:5\d)/);
+    await page.clock.fastForward(60_001);
+    await expect(resend).toBeEnabled();
+    await resend.click();
     await expect.poll(() => sends).toBe(2);
+    await expect(page.getByLabel("Codice di accesso")).toHaveValue("");
   });
 
-  test("rate limit localizzato con countdown soltanto se fornito", async ({
+  test("un limite generale distingue l’attesa locale dal Retry-After del server", async ({
     page,
   }) => {
+    await page.clock.install();
     let sends = 0;
     await page.route("**/auth/v1/otp?*", (route) => {
       sends++;
@@ -77,13 +86,50 @@ test.describe("accesso con Auth simulata e richieste contate", () => {
     await expect(
       page.getByText(/Puoi richiedere un’altra email tra/),
     ).toHaveCount(0);
+    await expect(page.getByText(/Attesa prima di ritentare l’invio/)).toBeVisible();
+    await expect(send).toBeDisabled();
+    await page.clock.fastForward(30_001);
+    await expect(send).toBeEnabled();
     await send.click();
     await expect(send).toBeDisabled();
     await expect(
       page.getByText(/Puoi richiedere un’altra email tra/),
     ).toBeVisible();
-    await expect(send).toBeEnabled({ timeout: 7000 });
+    await page.clock.fastForward(4001);
+    await expect(send).toBeEnabled();
     expect(sends).toBe(2);
+    await page.getByRole("button", { name: "Torna al modulo" }).click();
+    await expect(page.getByLabel("Codice d’invito")).toHaveValue("INVITO123");
+    await expect(page.getByLabel("Nome o soprannome")).toHaveValue("Ada");
+  });
+
+  test("il 429 di 21 secondi blocca il reinvio e conserva l’attesa dopo il reload", async ({ page }) => {
+    await page.clock.install();
+    let sends = 0;
+    await page.route("**/auth/v1/otp?*", (route) => {
+      sends++;
+      return route.fulfill({
+        status: 429,
+        headers: { "x-supabase-api-version": "2024-01-01" },
+        json: { code: "over_email_send_rate_limit", message: "For security purposes, you can only request this after 21 seconds." },
+      });
+    });
+    await enterInvite(page);
+    const send = page.getByRole("button", { name: "Invia l’email di accesso" });
+    await send.click();
+    await expect(page.getByRole("alert").filter({ hasText: "Devi attendere prima di chiedere un’altra email" })).toBeVisible();
+    await expect(send).toHaveText(/· 0:2[01]/);
+    await expect(send).toBeDisabled();
+    await page.locator(".auth-access form").evaluate((form) => (form as HTMLFormElement).requestSubmit());
+    expect(sends).toBe(1);
+
+    await page.reload();
+    await page.getByRole("button", { name: "Continua con email" }).click();
+    await page.getByLabel("La tua email").fill("ada@example.test");
+    await expect(send).toBeDisabled();
+    await page.clock.fastForward(21_001);
+    await expect(send).toBeEnabled();
+    expect(sends).toBe(1);
     await page.getByRole("button", { name: "Torna al modulo" }).click();
     await expect(page.getByLabel("Codice d’invito")).toHaveValue("INVITO123");
     await expect(page.getByLabel("Nome o soprannome")).toHaveValue("Ada");
@@ -116,6 +162,7 @@ test.describe("accesso con Auth simulata e richieste contate", () => {
     await code.fill("001 234");
     await page.getByRole("button", { name: "Verifica il codice" }).click();
     await expect(page.getByRole("alert").filter({ hasText: "Codice non valido, scaduto o già usato" })).toBeVisible();
+    await expect(page.getByRole("button", { name: "Invia una nuova email" })).toBeDisabled();
     await expect(page.getByText("private_text")).toHaveCount(0);
     await expect(page).toHaveURL(/\?invito=INVITO123$/);
     await page.reload();

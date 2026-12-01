@@ -7,16 +7,16 @@ export const configured = Boolean(projectUrl && publishableKey);
 export const googleEnabled =
   configured && process.env.NEXT_PUBLIC_ENABLE_GOOGLE_AUTH === "true";
 
-type EmailAttempt = { retryAt?: number };
-let emailAttempt: EmailAttempt | undefined;
+type AuthAttempt = { path: "otp" | "verify"; retryAt?: number };
+let authAttempt: AuthAttempt | undefined;
 
 const observedFetch: typeof fetch = async (input, init) => {
-  const attempt = emailAttempt;
+  const attempt = authAttempt;
   const resource = input instanceof Request ? input.url : String(input);
   const response = await fetch(input, init);
   if (
     attempt &&
-    resource.split("?")[0] === `${projectUrl?.replace(/\/$/, "")}/auth/v1/otp`
+    resource.split("?")[0] === `${projectUrl?.replace(/\/$/, "")}/auth/v1/${attempt.path}`
   ) {
     attempt.retryAt = readRetryAfter(response.headers.get("retry-after"));
   }
@@ -36,17 +36,29 @@ export const supabase =
       })
     : null;
 
-export async function sendAccessEmail(email: string, redirect: string) {
-  if (!supabase || emailAttempt) throw Error("Email request unavailable");
-  const attempt: EmailAttempt = {};
-  emailAttempt = attempt;
+async function observeAuthAttempt(
+  path: AuthAttempt["path"],
+  request: (client: NonNullable<typeof supabase>) => Promise<{ error: unknown }>,
+) {
+  if (!supabase || authAttempt) throw Error("Auth request unavailable");
+  const attempt: AuthAttempt = { path };
+  authAttempt = attempt;
   try {
-    const { error } = await supabase.auth.signInWithOtp({
-      email,
-      options: { emailRedirectTo: redirect },
-    });
+    const { error } = await request(supabase);
     return { error, retryAt: attempt.retryAt };
   } finally {
-    emailAttempt = undefined;
+    authAttempt = undefined;
   }
+}
+
+export function sendAccessEmail(email: string, redirect: string) {
+  return observeAuthAttempt("otp", ({ auth }) =>
+    auth.signInWithOtp({ email, options: { emailRedirectTo: redirect } }),
+  );
+}
+
+export function verifyAccessCode(email: string, token: string) {
+  return observeAuthAttempt("verify", ({ auth }) =>
+    auth.verifyOtp({ email, token, type: "email" }),
+  );
 }

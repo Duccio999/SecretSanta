@@ -1,12 +1,15 @@
 import { ArrowLeft, Mail } from "lucide-react";
 import { useEffect, useState, type FormEvent } from "react";
+import type { AuthFeedback, AuthPause } from "@/lib/auth-feedback";
 
 type AccessProps = {
   email: string;
   onEmail: (value: string) => void;
   sentEmail?: string;
-  feedback?: string;
-  retryAt?: number;
+  sentAt?: number;
+  feedback?: AuthFeedback;
+  sendPause?: AuthPause;
+  verifyPause?: AuthPause;
   pending: "email" | "google" | "verify" | null;
   configured: boolean;
   googleEnabled: boolean;
@@ -17,12 +20,18 @@ type AccessProps = {
   onBack?: () => void;
 };
 
+function displayTime(seconds: number) {
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+}
+
 export default function AuthAccess({
   email,
   onEmail,
   sentEmail,
+  sentAt,
   feedback,
-  retryAt,
+  sendPause,
+  verifyPause,
   pending,
   configured,
   googleEnabled,
@@ -36,30 +45,45 @@ export default function AuthAccess({
   const [hasCode, setHasCode] = useState(false);
   const [token, setToken] = useState("");
   const enterCode = Boolean(sentEmail) || hasCode;
-  const [now, setNow] = useState(() => Date.now());
-  const remaining = Math.max(0, Math.ceil(((retryAt ?? 0) - now) / 1000));
+  const [now, setNow] = useState(Date.now);
+  const sendUntil = sendPause?.until ?? 0;
+  const verifyUntil = verifyPause?.until ?? 0;
+  const sendRemaining = Math.max(0, Math.ceil((sendUntil - now) / 1000));
+  const verifyRemaining = Math.max(0, Math.ceil((verifyUntil - now) / 1000));
+  const resendOpen = helpOpen || feedback?.expired;
+
+  useEffect(() => setToken(""), [sentAt]);
 
   useEffect(() => {
-    if (!retryAt) return;
-    const update = () => setNow(Date.now());
+    if (!sendUntil && !verifyUntil) return;
+    let timer: ReturnType<typeof setTimeout>;
+    function update() {
+      clearTimeout(timer);
+      const current = Date.now();
+      setNow(current);
+      const next = [sendUntil, verifyUntil].filter((until) => until > current);
+      if (next.length) {
+        const tick = Math.min(...next.map((until) => (until - current) % 1000 || 1000));
+        timer = setTimeout(update, tick);
+      }
+    }
     update();
-    if (retryAt <= Date.now()) return;
-    const timer = window.setInterval(() => {
-      update();
-      if (retryAt <= Date.now()) window.clearInterval(timer);
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, [retryAt]);
+    document.addEventListener("visibilitychange", update);
+    window.addEventListener("pageshow", update);
+    return () => {
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", update);
+      window.removeEventListener("pageshow", update);
+    };
+  }, [sendUntil, verifyUntil]);
 
-  const countdown = remaining > 0 && (
+  const countdown = sendRemaining > 0 && (
     <p className="access-retry">
-      Puoi richiedere un’altra email tra{" "}
-      <strong>
-        {Math.floor(remaining / 60)}:{String(remaining % 60).padStart(2, "0")}
-      </strong>
-      .
+      {sendPause?.local ? "Attesa prima di ritentare l’invio " : "Puoi richiedere un’altra email tra "}
+      <strong>{displayTime(sendRemaining)}</strong>.
     </p>
   );
+  const sendTime = sendRemaining > 0 ? ` · ${displayTime(sendRemaining)}` : "";
 
   return (
     <div className="auth-access">
@@ -86,7 +110,7 @@ export default function AuthAccess({
       </p>
       {feedback && (
         <p className="access-feedback" role="alert">
-          {feedback}
+          {feedback.message}
         </p>
       )}
       <form
@@ -128,31 +152,35 @@ export default function AuthAccess({
                 onChange={(event) => setToken(event.target.value.replace(/\D/g, "").slice(0, 10))}
               />
             </label>
-            <button className="primary" disabled={!configured || pending !== null}>
+            <button className="primary" disabled={!configured || pending !== null || verifyRemaining > 0}>
               {pending === "verify" ? "Verifica in corso…" : "Verifica il codice"}
+              {verifyRemaining > 0 && ` · ${displayTime(verifyRemaining)}`}
             </button>
+            {!sentEmail && countdown}
           </>
         ) : (
           <>
             {countdown}
-            <button className="primary" disabled={!configured || pending !== null || remaining > 0}>
-              {pending === "email" ? "Invio in corso…" : "Invia l’email di accesso"} <Mail size={17} />
+            <button className="primary" disabled={!configured || pending !== null || sendRemaining > 0}>
+              {pending === "email" ? "Invio in corso…" : `Invia l’email di accesso${sendTime}`} <Mail size={17} />
             </button>
           </>
         )}
       </form>
       {sentEmail && (
-        <form onSubmit={onSubmit} aria-busy={pending === "email"}>
+        <form onSubmit={(event) => { setHelpOpen(true); onSubmit(event); }} aria-busy={pending === "email"}>
           <p className="access-help">
             Se non trovi il messaggio, controlla Spam o Indesiderata.
           </p>
-          <button type="button" className="text-button" aria-expanded={helpOpen} onClick={() => setHelpOpen(!helpOpen)}>
-            {helpOpen ? "Chiudi aiuto per l’email" : "Non trovi l’email?"}
-          </button>
+          {!feedback?.expired && (
+            <button type="button" className="text-button" aria-expanded={helpOpen} onClick={() => setHelpOpen(!helpOpen)}>
+              {helpOpen ? "Chiudi aiuto per l’email" : "Non trovi l’email?"}
+            </button>
+          )}
           {countdown}
-          {helpOpen && (
-            <button className="secondary" disabled={!configured || pending !== null || remaining > 0}>
-              {pending === "email" ? "Invio in corso…" : "Invia una nuova email"}
+          {resendOpen && (
+            <button className="secondary" disabled={!configured || pending !== null || sendRemaining > 0}>
+              {pending === "email" ? "Invio in corso…" : `Invia una nuova email${sendTime}`}
             </button>
           )}
         </form>

@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { chromium, devices, webkit } from 'playwright';
+import { expect } from '@playwright/test';
 
 const origin = 'https://secret-santa-navy-gamma.vercel.app';
 const ref = process.env.SUPABASE_PROJECT_REF;
@@ -121,37 +122,77 @@ async function receive(box, target, kind, expectedType) {
   throw Error(`Nessun recapito ${kind}`);
 }
 
-async function openStandalone() {
-  standalone = await browserType.launchPersistentContext(profile, {
-    ...launchOptions,
-    ...devices['iPhone 13'], reducedMotion: 'reduce',
+async function openStandalone(device = 'iPhone 13') {
+  const android = device === 'Pixel 7';
+  standalone = await (android ? chromium : browserType).launchPersistentContext(profile, {
+    ...(android ? { executablePath: process.env.QA_ANDROID_CHROME } : launchOptions),
+    ...devices[device], reducedMotion: 'reduce',
   });
   await standalone.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true }));
   return standalone.pages()[0] || standalone.newPage();
 }
 
 async function requestFromInvite(page, box, invite, callback, markAccount) {
-  await page.goto(invite, {waitUntil:'domcontentloaded'});
-  await page.getByLabel('Nome o soprannome').fill('Partecipante QA');
-  await page.getByRole('button',{name:'Continua con email',exact:true}).click();
+  await openInviteAccess(page, box, invite);
   if (markAccount) {
-    // Set the cleanup marker on the real signup request, independent of browser interception.
     const response = await checked(`${authOrigin}/auth/v1/otp?${new URLSearchParams({ redirect_to: callback })}`, 'POST', {
       email: box.address, create_user: true, data: { qa_invito_run: marker },
     }, { apikey: apiKey });
     await checkSend(response, 'nuovo account');
-    await page.getByRole('button',{name:'Ho già un codice',exact:true}).click();
-    await page.getByLabel('La tua email').fill(box.address);
-    return Date.now();
+    const sentAt = Date.now();
+    await checkRealSendLimit(page, box);
+    return sentAt;
   }
-  await page.getByLabel('La tua email').fill(box.address);
-  const sentResponse = page.waitForResponse((response) =>
-    response.url().startsWith(`${authOrigin}/auth/v1/otp?`) && response.request().method() === 'POST');
+  const sentResponse = page.waitForResponse(isEmailRequest);
   await page.getByRole('button',{name:'Invia l’email di accesso',exact:true}).click();
-  const response = await sentResponse;
-  await checkSend(response, 'account esistente');
+  await checkSend(await sentResponse, 'account esistente');
   await page.getByRole('heading',{name:'Controlla la tua email.'}).waitFor();
+  await page.getByRole('button',{name:'Non trovi l’email?'}).click();
+  await expect(page.getByRole('button',{name:/Invia una nuova email · (?:1:00|0:5\d)/})).toBeDisabled();
   return Date.now();
+}
+
+async function openInviteAccess(page, box, invite) {
+  await page.goto(invite, {waitUntil:'domcontentloaded'});
+  await page.getByLabel('Nome o soprannome').fill('Partecipante QA');
+  await page.getByRole('button',{name:'Continua con email',exact:true}).click();
+  await page.getByLabel('La tua email').fill(box.address);
+}
+
+function isEmailRequest(response) {
+  return response.url().startsWith(`${authOrigin}/auth/v1/otp?`) && response.request().method() === 'POST';
+}
+
+async function checkRealSendLimit(page, box) {
+  // The initial API request marked the synthetic account. One early send from the
+  // browser reproduces a real 429 without replacing the available code.
+  const limited = page.waitForResponse(isEmailRequest);
+  await page.getByRole('button',{name:'Invia l’email di accesso',exact:true}).click();
+  const response = await limited;
+  if (response.status() !== 429) throw Error(`Il reinvio anticipato ha risposto HTTP ${response.status()}`);
+  const body = await response.json();
+  const offered = (body.message || body.msg || '').match(/only request this after (\d+) seconds?/i);
+  if (!offered) throw Error('Il 429 non riporta il tempo di attesa per indirizzo');
+  const button = page.getByRole('button',{name:/Invia l’email di accesso ·/});
+  await expect(button).toBeDisabled();
+  const shown = (await button.innerText()).match(/(\d+):(\d{2})/);
+  const seconds = Number(offered[1]);
+  const remaining = shown ? Number(shown[1]) * 60 + Number(shown[2]) : -1;
+  if (remaining < seconds - 2 || remaining > seconds + 1) throw Error('Il tempo mostrato diverge dal 429');
+  await expect(page.getByRole('alert').filter({hasText:'Devi attendere prima di chiedere un’altra email'})).toBeVisible();
+  let duplicate = false;
+  const watch = (request) => { if (request.method() === 'POST' && request.url().startsWith(`${authOrigin}/auth/v1/otp?`)) duplicate = true; };
+  page.on('request', watch);
+  await page.locator('.auth-access form').evaluate((form) => form.requestSubmit());
+  await sleep(250);
+  page.off('request', watch);
+  if (duplicate) throw Error('Il form ha inviato una richiesta durante l’attesa');
+  await page.reload({waitUntil:'domcontentloaded'});
+  await page.getByRole('button',{name:'Continua con email',exact:true}).click();
+  await page.getByLabel('La tua email').fill(box.address);
+  await expect(button).toBeDisabled();
+  await page.getByRole('button',{name:'Ho già un codice',exact:true}).click();
+  notice(`Produzione: 429 reale con ${seconds} s di attesa, contatore coerente, invii ripetuti bloccati, pausa e invito conservati al ricaricamento.`);
 }
 
 async function verifyInPwa(page, code) {
@@ -222,7 +263,17 @@ try {
   standalone = undefined;
   await rm(profile, { recursive:true, force:true });
   profile = returningProfile;
-  const returning = await openStandalone();
+  const returning = await openStandalone('Pixel 7');
+  if (signup.code) {
+    phase = 'messaggio di un codice già usato su Chrome con profilo Android';
+    await openInviteAccess(returning, box, invite);
+    await returning.getByRole('button',{name:'Ho già un codice',exact:true}).click();
+    await returning.getByLabel('Codice di accesso').fill(signup.code);
+    await returning.getByRole('button',{name:'Verifica il codice',exact:true}).click();
+    await expect(returning.getByRole('alert').filter({hasText:'Codice non valido, scaduto o già usato'})).toBeVisible();
+    notice('Produzione: un codice già usato mostra il messaggio di scadenza o uso precedente, distinto dal limite di invio.');
+  }
+  phase = 'email di produzione per lo stesso account già registrato';
   const secondSend = await requestFromInvite(returning, box, invite, callback, false);
   const existing = await receive(box, callback, 'account già registrato', 'magiclink');
   if (existing.destination.href !== callback) throw Error('Il ritorno all’invito è assente nella seconda email');
@@ -234,7 +285,7 @@ try {
   await verifyInPwa(returning, existing.code);
   await returning.getByRole('heading',{name:groupName}).waitFor({timeout:15000});
   await returning.waitForFunction(() => document.querySelectorAll('.member').length === 2, null, {timeout:15000});
-  notice('Produzione: OTP di un account già registrato accettato. Ritorno diretto allo stesso gruppo, senza duplicati.');
+  notice('Produzione: OTP di un account già registrato accettato da Chrome con profilo Android. Ritorno diretto allo stesso gruppo, senza duplicati.');
   if (!signup.branded || !existing.branded) throw Error('Il modello italiano richiesto non è quello consegnato');
 
   phase = 'link email di produzione in un browser senza sessione';
@@ -252,6 +303,12 @@ try {
     const page = await separateBrowser.newPage({ ...devices['iPhone 13'], reducedMotion:'reduce' });
     await page.goto(emailWithLink.link.href, {waitUntil:'domcontentloaded'});
     await page.getByRole('heading',{name:groupName}).waitFor({timeout:15000});
+    const reopenedLink = await separateBrowser.newPage({ ...devices['iPhone 13'], reducedMotion:'reduce' });
+    await reopenedLink.goto(emailWithLink.link.href, {waitUntil:'domcontentloaded'});
+    await expect(reopenedLink.getByRole('alert').filter({hasText:'Il link è scaduto o è già stato usato'})).toBeVisible();
+    await expect(reopenedLink).toHaveURL(callback);
+    await reopenedLink.getByRole('button',{name:'Torna al modulo'}).click();
+    await expect(reopenedLink.getByLabel('Codice d’invito')).toHaveValue(fixture.invite_code);
   } finally {
     await separateBrowser.close();
   }

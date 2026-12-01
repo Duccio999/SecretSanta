@@ -17,7 +17,9 @@ test("uses only known waiting times for mail rate limits", () => {
   };
   const noDeadline = describeAuthFailure(global, undefined, now);
   assert.match(noDeadline.message, /temporaneamente al limite/);
-  assert.equal(noDeadline.cooldown, undefined);
+  assert.deepEqual(noDeadline.cooldown, {
+    scope: "project", until: now + 30_000, local: true,
+  });
   const deadline = readRetryAfter("75", now);
   assert.equal(deadline, now + 75000);
   assert.deepEqual(describeAuthFailure(global, deadline, now).cooldown, {
@@ -38,15 +40,26 @@ test("address-specific retry does not impose a block for other addresses", () =>
       status: 429,
       code: "over_email_send_rate_limit",
       message:
-        "For security purposes, you can only request this after 37 seconds.",
+        " For security purposes, you can only request this after 21 seconds. ",
     },
     undefined,
     now,
   );
-  assert.deepEqual(failure.cooldown, { scope: "email", until: now + 37000 });
-  assert.equal(emailCooldownFromEnv(undefined), 0);
+  assert.deepEqual(failure.cooldown, { scope: "email", until: now + 21000 });
+  assert.equal(emailCooldownFromEnv(undefined), 60);
   assert.equal(emailCooldownFromEnv("60"), 60);
-  assert.equal(emailCooldownFromEnv("-60"), 0);
+  assert.equal(emailCooldownFromEnv("0"), 0);
+  assert.equal(emailCooldownFromEnv("-60"), 60);
+});
+
+test("verification limit and expired email code are distinct from send limits", () => {
+  const limited = describeAuthFailure({ status: 429 }, now + 8_000, now, "verify");
+  assert.match(limited.message, /troppe verifiche/);
+  assert.deepEqual(limited.cooldown, { scope: "verification", until: now + 8_000 });
+  const expired = describeAuthFailure({ code: "otp_expired" }, undefined, now, "verify");
+  assert.match(expired.message, /Codice non valido, scaduto o già usato/);
+  assert.equal(expired.expired, true);
+  assert.equal(expired.cooldown, undefined);
 });
 
 test("unknown and SMTP failures do not reveal backend text", () => {

@@ -34,11 +34,17 @@ import {
   configured,
   googleEnabled,
   sendAccessEmail,
+  verifyAccessCode,
 } from "@/lib/supabase";
 import {
   describeAuthFailure,
   emailCooldownFromEnv,
   getAuthCallbackError,
+  readSendPauses,
+  saveSendPauses,
+  type AuthFeedback,
+  type AuthPause,
+  type SendPauses,
 } from "@/lib/auth-feedback";
 import {
   invitePattern,
@@ -147,13 +153,15 @@ export default function Sottolalbero({ initialRoute }: { initialRoute: Route }) 
   const [lastEmail, setLastEmail] = useState<{
     email: string;
     context: string;
+    sentAt: number;
   }>();
-  const [authFeedback, setAuthFeedback] = useState<string>();
+  const [authFeedback, setAuthFeedback] = useState<AuthFeedback>();
   const [authPending, setAuthPending] = useState<"email" | "google" | "verify" | null>(
     null,
   );
   const pendingAccess = useRef(false);
-  const retryAfter = useRef({ project: 0, byEmail: new Map<string, number>() });
+  const [sendPauses, setSendPauses] = useState<SendPauses>(() => ({ emails: new Map() }));
+  const [verifyPause, setVerifyPause] = useState<AuthPause>();
   const [result, setResult] = useState<{
     scope: string;
     data: Recipient;
@@ -209,6 +217,10 @@ export default function Sottolalbero({ initialRoute }: { initialRoute: Route }) 
       setSeen(false);
     }
   }, [isDemo, resultScope]);
+
+  useEffect(() => {
+    setSendPauses(readSendPauses());
+  }, []);
 
   useEffect(() => {
     const restoreRoute = () =>
@@ -278,7 +290,7 @@ export default function Sottolalbero({ initialRoute }: { initialRoute: Route }) 
               setIntent(
                 current.kind === "join" || current.kind === "create" ? current.kind : "",
               );
-              setAuthFeedback(describeAuthFailure(callbackError ?? error).message);
+              setAuthFeedback(describeAuthFailure(callbackError ?? error));
               setModal("login");
             }
           }
@@ -592,11 +604,19 @@ export default function Sottolalbero({ initialRoute }: { initialRoute: Route }) 
     return new URL(path, location.origin).href;
   }
 
-  function currentDeadline(address: string) {
-    return Math.max(
-      retryAfter.current.project,
-      retryAfter.current.byEmail.get(address) ?? 0,
-    );
+  function sendPauseFor(address: string) {
+    const specific = sendPauses.emails.get(address);
+    return (sendPauses.project?.until ?? 0) > (specific?.until ?? 0)
+      ? sendPauses.project
+      : specific;
+  }
+
+  function rememberSendPause(scope: "project" | "email", address: string, pause: AuthPause) {
+    const next = { ...sendPauses, emails: new Map(sendPauses.emails) };
+    if (scope === "project") next.project = pause;
+    else next.emails.set(address, pause);
+    saveSendPauses(next);
+    setSendPauses(next);
   }
 
   async function runAccess(
@@ -611,7 +631,7 @@ export default function Sottolalbero({ initialRoute }: { initialRoute: Route }) 
     try {
       await request();
     } catch (error) {
-      setAuthFeedback(describeAuthFailure(error).message);
+      setAuthFeedback(describeAuthFailure(error, undefined, Date.now(), method === "verify" ? "verify" : "send"));
     } finally {
       pendingAccess.current = false;
       setAuthPending(null);
@@ -621,47 +641,34 @@ export default function Sottolalbero({ initialRoute }: { initialRoute: Route }) 
   async function login(e: FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const address = sentEmail || normalizedEmail;
-    if (!supabase || !address || currentDeadline(address) > Date.now()) return;
+    if (!supabase || !address || (sendPauseFor(address)?.until ?? 0) > Date.now()) return;
 
     await runAccess("email", async () => {
       const { error, retryAt } = await sendAccessEmail(address, accessRedirect());
       if (error) {
-        const feedback = describeAuthFailure(error, retryAt);
-        if (feedback.cooldown?.scope === "project")
-          retryAfter.current.project = feedback.cooldown.until;
-        if (feedback.cooldown?.scope === "email")
-          retryAfter.current.byEmail.set(address, feedback.cooldown.until);
-        setAuthFeedback(feedback.message);
+        const feedback = describeAuthFailure(error, retryAt, Date.now(), "send");
+        const pause = feedback.cooldown;
+        if (pause?.scope === "project" || pause?.scope === "email")
+          rememberSendPause(pause.scope, address, pause);
+        setAuthFeedback(feedback);
         return;
       }
-      const serverDeadline =
-        retryAt ??
-        (configuredEmailCooldown
-          ? Date.now() + configuredEmailCooldown * 1000
-          : 0);
-      if (serverDeadline)
-        retryAfter.current.byEmail.set(address, serverDeadline);
-      setLastEmail({ email: address, context: accessContext });
+      const sentAt = Date.now();
+      const until = Math.max(retryAt ?? 0, sentAt + configuredEmailCooldown * 1000);
+      if (until > sentAt) rememberSendPause("email", address, { until });
+      setLastEmail({ email: address, context: accessContext, sentAt });
     });
   }
 
   async function verifyEmailCode(token: string) {
-    const client = supabase;
     const address = sentEmail || normalizedEmail;
-    if (!client || !address || !/^[0-9]{6,10}$/.test(token)) return;
+    if (!supabase || !address || !/^[0-9]{6,10}$/.test(token) || (verifyPause?.until ?? 0) > Date.now()) return;
     await runAccess("verify", async () => {
-      const { error } = await client.auth.verifyOtp({
-        email: address,
-        token,
-        type: "email",
-      });
-      if (error?.code === "otp_expired") {
-        setAuthFeedback(
-          "Codice non valido, scaduto o già usato. Controlla l’ultima email o richiedine una nuova.",
-        );
-      } else if (error) {
-        throw error;
-      }
+      const { error, retryAt } = await verifyAccessCode(address, token);
+      if (!error) return;
+      const feedback = describeAuthFailure(error, retryAt, Date.now(), "verify");
+      if (feedback.cooldown) setVerifyPause(feedback.cooldown);
+      setAuthFeedback(feedback);
     });
   }
 
@@ -1458,10 +1465,10 @@ export default function Sottolalbero({ initialRoute }: { initialRoute: Route }) 
                   setAuthFeedback(undefined);
                 }}
                 sentEmail={sentEmail}
+                sentAt={sentEmail ? lastEmail?.sentAt : undefined}
                 feedback={authFeedback}
-                retryAt={
-                  currentDeadline(sentEmail || normalizedEmail) || undefined
-                }
+                sendPause={sendPauseFor(sentEmail || normalizedEmail)}
+                verifyPause={verifyPause}
                 pending={authPending}
                 configured={configured}
                 googleEnabled={googleEnabled}
