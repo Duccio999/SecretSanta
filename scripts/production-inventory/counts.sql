@@ -47,6 +47,9 @@ select jsonb_build_object(
       group by buckets.id
     ) as bucket_counts
   ),
+  'storage_placeholders', (
+    select count(*) from storage_inventory where name ~ '(^|/)\.emptyFolderPlaceholder$'
+  ),
   'orphans', jsonb_build_object(
     'photo_objects_without_participant_reference', (
       select count(*) from storage_inventory object
