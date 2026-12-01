@@ -79,6 +79,10 @@ select jsonb_build_object(
   'scope_fingerprint', (
     select encode(sha256(convert_to(coalesce(string_agg(kind || ':' || record_key, chr(10) order by kind, record_key), ''), 'UTF8')), 'hex')
     from deletion_keys
+  ),
+  'database_fingerprint', (
+    select encode(sha256(convert_to(coalesce(string_agg(kind || ':' || record_key, chr(10) order by kind, record_key), ''), 'UTF8')), 'hex')
+    from deletion_keys where kind <> 'photo'
   )
 );
 commit;
