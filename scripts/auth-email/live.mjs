@@ -3,7 +3,7 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { devices, webkit } from 'playwright';
+import { chromium, devices, webkit } from 'playwright';
 
 const origin = 'https://secret-santa-navy-gamma.vercel.app';
 const ref = process.env.SUPABASE_PROJECT_REF;
@@ -12,6 +12,9 @@ const authOrigin = `https://${ref}.supabase.co`;
 const mailboxOrigin = 'https://api.mail.tm';
 const marker = `invito-qa-${process.env.GITHUB_RUN_ID}-${process.env.GITHUB_RUN_ATTEMPT}`;
 const groupName = `Sottolalbero ${marker}`;
+const browserType = process.env.QA_CHROME ? chromium : webkit;
+const launchOptions = process.env.QA_CHROME ? { executablePath: process.env.QA_CHROME } : {};
+const browserName = process.env.QA_CHROME ? 'Chrome' : 'WebKit';
 const mailboxes = [];
 let fixture;
 let apiKey = '';
@@ -119,7 +122,8 @@ async function receive(box, target, kind, expectedType) {
 }
 
 async function openStandalone() {
-  standalone = await webkit.launchPersistentContext(profile, {
+  standalone = await browserType.launchPersistentContext(profile, {
+    ...launchOptions,
     ...devices['iPhone 13'], reducedMotion: 'reduce',
   });
   await standalone.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true }));
@@ -169,6 +173,7 @@ try {
   apiKey = await locateKey();
   const settings = await json(authOrigin + '/auth/v1/settings', 'GET', undefined, { apikey: apiKey });
   notice(`GoTrue pubblico: conferma email attiva=${settings.mailer_autoconfirm === false}, provider email=${settings.external?.email === true}.`);
+  notice(`Browser del collaudo: ${browserName}, profilo iPhone in modalità standalone emulata.`);
   phase = 'casella isolata';
   const domains = await json(mailboxOrigin + '/domains');
   const domain = domains['hydra:member']?.find((entry) => entry.isActive && !entry.isPrivate)?.domain;
@@ -201,14 +206,14 @@ try {
   await joined.getByRole('heading',{name:groupName}).waitFor({timeout:15000});
   if (signup.code) notice('Produzione: OTP del nuovo utente accettato, invito e bozza conservati nell’app standalone emulata.');
 
-  phase = 'persistenza in WebKit standalone emulato';
+  phase = 'persistenza nella modalità standalone emulata';
   await standalone.close();
   standalone = undefined;
   const reopened = await openStandalone();
   await reopened.goto(groupUrl, {waitUntil:'domcontentloaded'});
   await reopened.getByRole('heading',{name:groupName}).waitFor({timeout:15000});
   await reopened.waitForFunction(() => document.querySelectorAll('.member').length === 2, null, {timeout: 15000});
-  notice('Produzione: gruppo e sessione ritrovati alla riapertura di WebKit con profilo iPhone.');
+  notice(`Produzione: gruppo e sessione ritrovati alla riapertura di ${browserName} con profilo iPhone.`);
 
   phase = 'email di produzione per lo stesso account già registrato';
   await waitResend(firstSend);
@@ -242,7 +247,7 @@ try {
   await requestFromInvite(fromLink, box, invite, callback, false);
   const emailWithLink = await receive(box, callback, 'controllo del link', 'magiclink');
   if (emailWithLink.destination.href !== callback) throw Error('Il ritorno del link è cambiato');
-  const separateBrowser = await webkit.launch();
+  const separateBrowser = await browserType.launch(launchOptions);
   try {
     const page = await separateBrowser.newPage({ ...devices['iPhone 13'], reducedMotion:'reduce' });
     await page.goto(emailWithLink.link.href, {waitUntil:'domcontentloaded'});

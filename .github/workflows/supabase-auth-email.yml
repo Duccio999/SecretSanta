@@ -10,7 +10,7 @@ on:
 permissions:
   contents: read
 concurrency:
-  group: secretsanta-auth-invite-live-qa
+  group: secretsanta-auth-email-production
   cancel-in-progress: false
 jobs:
   live:
@@ -53,8 +53,22 @@ jobs:
 
       - run: npm ci --no-audit --no-fund
         if: steps.templates.outputs.updated == 'true'
-      - run: npx playwright install --with-deps webkit
+      - name: Prepara WebKit o usa Chrome già disponibile sul runner
         if: steps.templates.outputs.updated == 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          probe_webkit() {
+            timeout 15s node --input-type=module -e 'import { webkit } from "playwright"; await (await webkit.launch()).close();'
+          }
+          if timeout -k 5s 75s npx playwright install webkit &&
+            { probe_webkit || { timeout -k 5s 55s npx playwright install-deps webkit && probe_webkit; }; }; then
+            exit 0
+          fi
+          chrome="$(command -v google-chrome)"
+          test -x "$chrome"
+          echo "QA_CHROME=$chrome" >> "$GITHUB_ENV"
+          echo '::notice::WebKit non disponibile sul runner. Il collaudo con email e codici reali prosegue in Chrome.'
 
       - name: Prepara un gruppo e un organizzatore di prova isolati
         if: steps.templates.outputs.updated == 'true'
@@ -95,7 +109,7 @@ jobs:
             echo '::error::Creazione transazionale della fixture interrotta.'
             exit 1
           fi
-      - name: Verifica il recapito reale e il codice inserito in WebKit standalone
+      - name: Verifica il recapito reale e il codice inserito in modalità standalone
         if: steps.templates.outputs.updated == 'true'
         shell: bash
         run: |
