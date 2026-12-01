@@ -5,6 +5,7 @@ const credential = process.env.SUPABASE_AUTH_MANAGEMENT_TOKEN;
 const endpoint = `https://api.supabase.com/v1/projects/${ref}/config/auth`;
 const subject = "Il tuo accesso a Sottolalbero";
 const templates = ["confirmation", "magic_link"];
+const mode = process.env.AUTH_EMAIL_MODE || "inspect";
 const notice = (message) => console.log(`::notice::${message}`);
 
 async function authConfig(method, body) {
@@ -30,8 +31,11 @@ async function main() {
   if (!/^[a-z0-9]{20}$/.test(ref ?? "") || !credential.startsWith("sbp_fc")) {
     throw Error("Serve un token Supabase con scope limitato al progetto autorizzato.");
   }
+  if (!["inspect", "verify", "apply-templates"].includes(mode)) throw Error("Modalità Auth sconosciuta.");
 
   const before = await authConfig("GET");
+  const setting = (key) => Number.isSafeInteger(before[key]) ? before[key] : "non esposto";
+  notice(`Parametri Auth produzione: scadenza OTP=${setting("mailer_otp_exp")} s, lunghezza=${setting("mailer_otp_length")}, intervallo email=${setting("smtp_max_frequency")} s, invii email/h=${setting("rate_limit_email_sent")}, richieste OTP/h per IP=${setting("rate_limit_otp")}, verifiche/h per IP=${setting("rate_limit_verify")}.`);
   const templateVariables = {
     code: /{{\s*\.Token\s*}}/,
     link: /{{\s*\.ConfirmationURL\s*}}/,
@@ -49,6 +53,7 @@ async function main() {
     throw Error("Stato dell’hook Send Email indeterminato nella configurazione restituita.");
   }
   notice(`Configurazione effettiva: hook Send Email=${Boolean(before.hook_send_email_enabled)}, SMTP personalizzato=${Boolean(before.smtp_host)}, conferma email=${before.mailer_autoconfirm === false}.`);
+  if (mode === "inspect") return;
   if (before.hook_send_email_enabled) {
     const protocol = typeof before.hook_send_email_uri === "string" && before.hook_send_email_uri.split(":")[0];
     const kind = protocol === "https" ? "HTTPS" : protocol === "pg-functions" ? "PostgreSQL" : "non identificato";
@@ -64,10 +69,10 @@ async function main() {
     patch[`mailer_subjects_${name}`] = subject;
     patch[`mailer_templates_${name}_content`] = html;
   }
-  if (Object.entries(patch).some(([field, value]) => before[field] !== value)) {
+  if (mode === "apply-templates" && Object.entries(patch).some(([field, value]) => before[field] !== value)) {
     await authConfig("PATCH", patch);
   }
-  const after = await authConfig("GET");
+  const after = mode === "apply-templates" ? await authConfig("GET") : before;
   if (Object.entries(patch).some(([field, value]) => after[field] !== value)) {
     throw Error("La lettura successiva non restituisce i due modelli richiesti.");
   }
@@ -84,7 +89,9 @@ async function main() {
     throw Error("Un’impostazione protetta differisce tra i due controlli della configurazione.");
   }
   if (process.env.GITHUB_OUTPUT) await appendFile(process.env.GITHUB_OUTPUT, "updated=true\n");
-  notice("I due modelli italiani risultano salvati nel progetto di produzione. Impostazioni SMTP, URL e protezioni Auth confrontate.");
+  notice(mode === "apply-templates"
+    ? "I due modelli italiani risultano salvati nel progetto di produzione. Impostazioni SMTP, URL e protezioni Auth confrontate."
+    : "Modelli italiani verificati in sola lettura.");
 }
 
 await main().catch((error) => {

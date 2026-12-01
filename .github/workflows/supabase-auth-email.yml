@@ -7,6 +7,12 @@ on:
       - scripts/auth-email/**
       - docs/email/accesso.html
   workflow_dispatch:
+    inputs:
+      mode:
+        description: Operazione su Supabase Auth
+        type: choice
+        options: [inspect, verify, apply-templates]
+        default: inspect
 permissions:
   contents: read
 concurrency:
@@ -44,11 +50,12 @@ jobs:
             sleep 10
           done
           exit 1
-      - name: Ispeziona e aggiorna solo i modelli Confirm sign up e Magic Link
+      - name: Leggi la configurazione Auth nel progetto di produzione
         id: templates
         continue-on-error: true
         env:
           SUPABASE_AUTH_MANAGEMENT_TOKEN: ${{ secrets.SUPABASE_AUTH_MANAGEMENT_TOKEN }}
+          AUTH_EMAIL_MODE: ${{ inputs.mode || 'inspect' }}
         run: node scripts/auth-email/configure.mjs
 
       - run: npm ci --no-audit --no-fund
