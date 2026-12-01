@@ -85,7 +85,7 @@ async function checkSend(response, kind) {
   throw Error(`Invio ${kind}: HTTP ${status}`);
 }
 
-async function receive(box, target, kind) {
+async function receive(box, target, kind, expectedType) {
   for (let attempt = 0; attempt < 24; attempt++) {
     const list = await json(mailboxOrigin + '/messages?page=1', 'GET', undefined, box.headers);
     for (const {id} of list['hydra:member'] || []) {
@@ -109,8 +109,8 @@ async function receive(box, target, kind) {
       const englishDefault = /your sign-in link|confirm your (?:email address|signup)/i.test(message.subject+' '+body);
       const branded = message.subject === 'Il tuo accesso a Sottolalbero' && /Usi l’app installata/i.test(htmlText);
       const type = link.searchParams.get('type');
-      if (!['signup', 'magiclink', 'email'].includes(type)) throw Error('Tipo Auth inatteso');
-      notice(`Email reale ${kind}: tipo=${type}, testo inglese predefinito=${englishDefault}, istruzioni Sottolalbero=${branded}, codice numerico=${Boolean(code)}, ritorno all’invito=${destination.href === target}.`);
+      notice(`Email reale ${kind}: tipo atteso=${type === expectedType}, testo inglese predefinito=${englishDefault}, istruzioni Sottolalbero=${branded}, codice numerico=${Boolean(code)}, ritorno all’invito=${destination.href === target}.`);
+      if (type !== expectedType) throw Error(`Il messaggio ricevuto non usa il tipo Auth atteso: ${expectedType}`);
       return { link, destination, code, branded };
     }
     await sleep(2500);
@@ -181,7 +181,7 @@ try {
   const joined = await openStandalone();
   phase = 'email di produzione per un nuovo utente';
   const firstSend = await requestFromInvite(joined, box, invite, callback, true);
-  const signup = await receive(box, callback, 'nuovo utente');
+  const signup = await receive(box, callback, 'nuovo utente', 'signup');
   if (signup.destination.href !== callback) throw Error('Il ritorno all’invito è assente nella prima email');
   if (signup.code) {
     phase = 'verifica OTP del nuovo utente';
@@ -219,7 +219,7 @@ try {
   profile = returningProfile;
   const returning = await openStandalone();
   const secondSend = await requestFromInvite(returning, box, invite, callback, false);
-  const existing = await receive(box, callback, 'account già registrato');
+  const existing = await receive(box, callback, 'account già registrato', 'magiclink');
   if (existing.destination.href !== callback) throw Error('Il ritorno all’invito è assente nella seconda email');
   if (!existing.code || !signup.code) {
     safeFailure = `nuovo utente OTP=${Boolean(signup.code)}, account esistente OTP=${Boolean(existing.code)}`;
@@ -240,7 +240,7 @@ try {
   profile = await mkdtemp(join(tmpdir(), 'santa-live-webkit-'));
   const fromLink = await openStandalone();
   await requestFromInvite(fromLink, box, invite, callback, false);
-  const emailWithLink = await receive(box, callback, 'controllo del link');
+  const emailWithLink = await receive(box, callback, 'controllo del link', 'magiclink');
   if (emailWithLink.destination.href !== callback) throw Error('Il ritorno del link è cambiato');
   const separateBrowser = await webkit.launch();
   try {
