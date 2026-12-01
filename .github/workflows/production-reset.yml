@@ -1,0 +1,124 @@
+name: Azzeramento dati Sottolalbero
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/production-reset.yml]
+permissions:
+  contents: read
+concurrency:
+  group: secretsanta-auth-email-production
+  cancel-in-progress: false
+jobs:
+  reset:
+    if: github.repository == 'Duccio999/SecretSanta' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    environment: production-db
+    env:
+      SUPABASE_PROJECT_REF: ${{ vars.SUPABASE_PROJECT_REF }}
+      SUPABASE_POOLER_HOST: ${{ vars.SUPABASE_POOLER_HOST }}
+      PGHOST: ${{ vars.SUPABASE_POOLER_HOST }}
+      PGUSER: postgres.${{ vars.SUPABASE_PROJECT_REF }}
+      PGPORT: "5432"
+      PGDATABASE: postgres
+      PGSSLMODE: verify-full
+      PGCONNECT_TIMEOUT: "10"
+      APPROVED_DATABASE_FINGERPRINT: 8d931910f04a5f45e0308a7756f2e8aea4a7ffe2b17250057d724578afa98ed0
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - name: Verifica il progetto usato dal sito pubblico
+        run: python3 scripts/migrations/verify-target.py
+      - name: Prepara la connessione PostgreSQL con TLS
+        shell: bash
+        env:
+          SUPABASE_DB_CA_PEM: ${{ vars.SUPABASE_DB_CA_PEM }}
+        run: |
+          set -euo pipefail
+          umask 077
+          dir="$RUNNER_TEMP/santa-reset"
+          mkdir -p "$dir"
+          if [[ -n "$SUPABASE_DB_CA_PEM" ]]; then
+            printf '%s\n' "$SUPABASE_DB_CA_PEM" > "$dir/ca"
+          else
+            curl --proto '=https' --max-time 15 --fail --silent --show-error \
+              https://supabase-downloads.s3-ap-southeast-1.amazonaws.com/prod/ssl/prod-ca-2021.crt \
+              --output "$dir/ca"
+          fi
+          cat /etc/ssl/certs/ca-certificates.crt "$dir/ca" > "$dir/roots"
+          printf 'PGSSLROOTCERT=%s\nRESET_QA_STATE=%s\n' "$dir/roots" "$dir/qa.json" >> "$GITHUB_ENV"
+      - name: Verifica Storage e perimetro approvato sotto blocco, poi azzera i dati
+        id: reset
+        shell: bash
+        env:
+          PGPASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+        run: |
+          set -euo pipefail
+          umask 077
+          test "$SUPABASE_PROJECT_REF" = iqwaedrkxdwlamaxbkmc
+          [[ "$APPROVED_DATABASE_FINGERPRINT" =~ ^[a-f0-9]{64}$ ]]
+          dir="$RUNNER_TEMP/santa-reset"
+          pg=(psql -XqAt --no-password -v ON_ERROR_STOP=1)
+          "${pg[@]}" -f scripts/production-reset/infrastructure.sql > "$dir/infrastructure-before"
+          if ! "${pg[@]}" -v approved_database_fingerprint="$APPROVED_DATABASE_FINGERPRINT" \
+            -f scripts/production-reset/reset.sql > "$dir/reset-result" 2> "$dir/reset-error"; then
+            if grep -Fq 'RESET_STORAGE_NOT_EMPTY' "$dir/reset-error"; then
+              echo '::error::Storage ancora occupato. Il reset del database è stato annullato.'
+            elif grep -Eq 'RESET_DATABASE_SCOPE_CHANGED|RESET_STORAGE_SCOPE_CHANGED' "$dir/reset-error"; then
+              echo '::error::Il perimetro è diverso da quello approvato. Il reset del database è stato annullato.'
+            else
+              echo '::error::Il reset del database è fallito. PostgreSQL ha annullato la transazione.'
+            fi
+            exit 1
+          fi
+          grep -F '::notice::Azzeramento confermato.' "$dir/reset-result"
+      - name: Collauda un nuovo account e un nuovo gruppo con email reale
+        run: timeout 3m node scripts/production-reset/smoke.mjs
+      - name: Rimuovi soltanto il gruppo e l’account del collaudo
+        if: always() && steps.reset.outcome == 'success'
+        shell: bash
+        env:
+          PGPASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [[ ! -s "$RESET_QA_STATE" ]]; then exit 0; fi
+          dir="$RUNNER_TEMP/santa-reset"
+          python3 - "$RESET_QA_STATE" > "$dir/qa-args" <<'PY'
+          import json, os, re, sys
+          with open(sys.argv[1]) as file:
+              state = json.load(file)
+          marker = f"invito-qa-{os.environ['GITHUB_RUN_ID']}-{os.environ['GITHUB_RUN_ATTEMPT']}"
+          assert state['marker'] == marker and len(state['addresses']) == 1
+          address = state['addresses'][0]
+          assert re.fullmatch(r'santa-qa-[a-f0-9]{24}@[a-z0-9.-]+\.[a-z]{2,}', address)
+          print(marker, address, sep='\n')
+          PY
+          mapfile -t args < "$dir/qa-args"
+          if ! psql -XqAt --no-password -v ON_ERROR_STOP=1 \
+            --set=marker="${args[0]}" --set=email_one="${args[1]}" --set=email_two= \
+            --file=scripts/auth-email/cleanup.sql > "$dir/qa-cleanup" 2> "$dir/qa-cleanup-error"; then
+            echo '::error::Rimozione dei dati del collaudo non riuscita.'
+            exit 1
+          fi
+          grep -F '::notice::Fixture di questa esecuzione rimosse:' "$dir/qa-cleanup"
+      - name: Verifica assenza di dati residui e integrità dell’infrastruttura
+        if: always() && steps.reset.outcome == 'success'
+        shell: bash
+        env:
+          PGPASSWORD: ${{ secrets.SUPABASE_DB_PASSWORD }}
+          PGOPTIONS: "-c default_transaction_read_only=on"
+        run: |
+          set -euo pipefail
+          dir="$RUNNER_TEMP/santa-reset"
+          pg=(psql -XqAt --no-password -v ON_ERROR_STOP=1)
+          if ! "${pg[@]}" -f scripts/production-reset/reset-assert.sql > /dev/null 2> "$dir/final-error"; then
+            echo '::error::Il controllo finale di assenza di dati residui non è riuscito.'
+            exit 1
+          fi
+          "${pg[@]}" -f scripts/production-reset/infrastructure.sql > "$dir/infrastructure-after"
+          if ! cmp -s "$dir/infrastructure-before" "$dir/infrastructure-after"; then
+            echo '::error::Impronta di tabelle, funzioni, policy o bucket diversa.'
+            exit 1
+          fi
+          echo '::notice::Verifica finale a zero per database, Auth e Storage; tabelle, colonne, funzioni, policy e bucket invariati.'
