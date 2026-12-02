@@ -36,12 +36,19 @@ function tracking(page) {
   return events;
 }
 async function inspect(page, events, path) {
-  const response = await page.goto(origin+path, {waitUntil:"domcontentloaded",timeout:18000});
-  if (!response) throw Error("Documento privo di risposta");
-  events.documentStatus = response.status();
-  const revision = response.headers()["x-sottolalbero-revision"];
-  events.revision = (revision || "").slice(0,12);
-  if (process.env.QA_EXPECTED && revision !== process.env.QA_EXPECTED) throw Error("Commit Vercel inatteso");
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const response = await page.goto(origin+path, {waitUntil:"commit",timeout:18000});
+    if (!response) throw Error("Documento privo di risposta");
+    events.documentStatus = response.status();
+    const revision = response.headers()["x-sottolalbero-revision"];
+    events.revision = (revision || "").slice(0,12);
+    if (!process.env.QA_EXPECTED || revision === process.env.QA_EXPECTED) {
+      await page.waitForLoadState("domcontentloaded", {timeout:18000});
+      return;
+    }
+    await delay(2500);
+  }
+  throw Error("Commit Vercel inatteso dopo sei richieste pubbliche");
 }
 async function hit(locator) {
   return locator.evaluate(element => {
