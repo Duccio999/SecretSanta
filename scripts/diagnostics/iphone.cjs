@@ -182,35 +182,31 @@ async function run(browser, options, path, scenario, test, prepare, mandatory=tr
   }
 }
 (async () => {
-  const browser = await webkit.launch();
-  notice({scriptVersion:version,engine:browser.version()});
-  try {
-    await run(browser,{},"/","Safari homepage",homepage);
-    await run(browser,{userAgent:shell,viewport:{width:390,height:630}},"/?invito="+invite,"WhatsApp iPhone invite",inviteFlow);
-    await run(browser,{userAgent:shell,viewport:{width:390,height:630}},"/","WhatsApp iPhone homepage",homepage);
-    if (old) {
-      await run(browser,{reducedMotion:"reduce"},"/","Legacy WebKit reduced motion",homepage,undefined,false);
-      await run(browser,{},"/","Legacy WebKit without stylesheets",homepage,
-        (_context,page) => page.route("**/*.css**", route => route.abort()),false);
-    }
-    if (!old) {
-      await run(browser,{userAgent:shell,viewport:{width:390,height:605}},"/","WhatsApp short viewport delayed banner",overlay);
-      await run(browser,{userAgent:shell,viewport:{width:390,height:650}},"/","WhatsApp storage denied (fault injected)",homepage,
-        context => context.addInitScript(() => {
-          for (const storage of ["localStorage","sessionStorage"])
-            Object.defineProperty(window,storage,{ get(){throw new DOMException("Storage denied","SecurityError");} });
-        }));
-      await run(browser,{userAgent:shell},"/?invito="+invite,"WhatsApp serviceWorker access denied (fault injected)",inviteFlow,
-        context => context.addInitScript(() => Object.defineProperty(navigator,"serviceWorker",{
-          get(){throw new DOMException("Service worker denied","SecurityError");}
-        })));
-      if (!candidate) await run(browser,{},"/","MQL addListener only (fault injected)",homepage,context=>context.addInitScript(()=>{
-        Object.defineProperty(MediaQueryList.prototype,"addEventListener",{value:undefined});
-        Object.defineProperty(MediaQueryList.prototype,"removeEventListener",{value:undefined});
-      }));
-      await run(browser,{userAgent:shell,reducedMotion:"reduce"},"/?invito="+invite,"Standalone worker and reload",cache,
-        context=>context.addInitScript(()=>Object.defineProperty(navigator,"standalone",{value:true})));
-    }
-  } finally { await browser.close(); }
-  if (failed.length) throw Error(failed.join(", "));
+  async function check(variant, env={}, prepare, direct=false) {
+    const browser = await webkit.launch({env:{...process.env,...env}});
+    try {
+      await run(browser, {}, "/", variant, direct ? async (page, outcome) => {
+        await page.waitForFunction(() => {
+          const el = document.querySelector(".hero-actions .primary");
+          return el && Object.keys(el).some(key => key.startsWith("__reactProps"));
+        }, undefined, timeout);
+        await page.locator(".hero-actions .primary").evaluate(node => node.click());
+        await page.getByLabel("Nome del gruppo").waitFor(timeout);
+        outcome.openedCreate = true;
+      } : homepage, prepare, false);
+    } finally { await browser.close(); }
+  }
+  async function cssOverride(page, rules) {
+    await page.route(/\.css(?:\?|$)/, async route => {
+      const response = await route.fetch();
+      await route.fulfill({response,body:(await response.text())+"\n"+rules});
+    });
+  }
+  await check("16.4 with interpreting JavaScript only",{JSC_useJIT:"false"},undefined,true);
+  await check("16.4 no accelerated compositing",{WEBKIT_DISABLE_COMPOSITING_MODE:"1"},undefined,true);
+  await check("16.4 no light layers",{}, (_context,page)=>cssOverride(page,".tree-light,.scene-snow,.shooting-star{display:none!important}"),true);
+  await check("16.4 no tree query units",{}, (_context,page)=>cssOverride(page,".hero-scene{container-type:normal!important}.tree-light{inset:0!important;transform:none!important;translate:none!important;width:auto!important;height:auto!important}"),true);
+  await check("16.4 no service worker",{}, context=>context.addInitScript(()=>Object.defineProperty(navigator,"serviceWorker",{value:undefined})),true);
+  await check("16.4 no stylesheet",{}, (_context,page)=>page.route("**/*.css**", route=>route.abort()),true);
+  await check("16.4 stock evaluated click",{}, undefined,true);
 })().catch(error=>{console.error(describe(error)); process.exitCode=1;});
