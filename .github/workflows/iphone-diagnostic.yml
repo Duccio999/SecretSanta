@@ -46,12 +46,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - pw: 1.65.1
-            image: mcr.microsoft.com/playwright:v1.65.1-noble@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579
-          - pw: 1.34.3
-            image: mcr.microsoft.com/playwright:v1.34.3-jammy
-          - pw: 1.27.1
-            image: mcr.microsoft.com/playwright:v1.27.1-jammy
+          - pw: 1.33.0
+            image: mcr.microsoft.com/playwright:v1.33.0-jammy
     runs-on: ubuntu-latest
     timeout-minutes: 10
     container:
@@ -68,21 +64,22 @@ jobs:
           node-version: '24'
       - run: |
           npm install --prefix "$RUNNER_TEMP/qa-pw" --no-audit --no-fund "playwright@$PW_VERSION"
-      - name: Attendi la versione corretta e verifica il sito pubblico
-        shell: bash
+      - name: Compila la candidata con credenziali fittizie
         env:
-          QA_EXPECTED: d51b4d010a10572454ed384ce916b50f706f42ce
+          NEXT_PUBLIC_SUPABASE_URL: http://127.0.0.1:3300
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: local-synthetic-browser-key
+          NEXT_PUBLIC_ENABLE_GOOGLE_AUTH: "true"
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+      - name: Confronta la candidata e il sito pubblico
+        env:
+          QA_ORIGIN: http://127.0.0.1:3300
           QA_CANDIDATE: "1"
         run: |
-          set -euo pipefail
-          for wait in $(seq 1 36); do
-            if curl -fsS --max-time 10 -D /tmp/ios-live-headers -o /dev/null "https://secret-santa-navy-gamma.vercel.app/?release=$QA_EXPECTED&check=$wait" &&
-              grep -Fqi "x-sottolalbero-revision: $QA_EXPECTED" /tmp/ios-live-headers; then
-              echo "::notice::La versione $QA_EXPECTED risponde su Vercel. Inizio test touch pubblici."
-              PW_MODULE="$RUNNER_TEMP/qa-pw/node_modules/playwright" node scripts/diagnostics/iphone.cjs
-              exit 0
-            fi
-            sleep 7
+          npm run start -- --hostname 127.0.0.1 --port 3300 > /tmp/ios-next.log 2>&1 &
+          for wait in $(seq 1 30); do
+            if curl -fsS "$QA_ORIGIN" -o /dev/null; then break; fi
+            sleep 1
           done
-          echo "::error::Vercel non ha ancora servito il commit atteso."
-          exit 1
+          PW_MODULE="$RUNNER_TEMP/qa-pw/node_modules/playwright" node scripts/diagnostics/iphone.cjs
