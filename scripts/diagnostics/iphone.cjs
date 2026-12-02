@@ -1,9 +1,11 @@
 const { webkit, devices } = require(process.env.PW_MODULE || "playwright");
-const origin = "https://secret-santa-navy-gamma.vercel.app";
+const origin = process.env.QA_ORIGIN || "https://secret-santa-navy-gamma.vercel.app";
 const invite = "CODICEQA13";
 const defaultDevice = devices["iPhone 13"];
 const version = process.env.PW_VERSION;
 const old = version !== "1.65.1";
+const candidate = process.env.QA_CANDIDATE === "1";
+const failed = [];
 const ua = ios => `Mozilla/5.0 (iPhone; CPU iPhone OS ${ios.replaceAll(".", "_")} like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/${ios} Mobile/15E148 Safari/604.1`;
 const safari = version === "1.27.1" ? ua("15.7") : version === "1.33.0" ? ua("16.4") : ua("18.5");
 const shell = safari.replace(/ Version\/\S+| Safari\/\S+/g, "") + " WhatsApp/2.26.1.1";
@@ -15,6 +17,7 @@ const notice = outcome => console.log(`::notice::${JSON.stringify(outcome)}`);
 function tracking(page) {
   const events = { js:[], hydration:[], assets:[], requests:0, documentStatus:0, revision:"" };
   function add(where, value) { if (where.length < 6 && !where.includes(value)) where.push(value); }
+  page.on("crash", () => { events.crashed = true; });
   page.on("pageerror", error => add(events.js, describe(error)));
   page.on("console", message => {
     if (/(hydration|hydrate|react error #4(?:18|22|23|25)|react error #185)/i.test(message.text()))
@@ -82,8 +85,11 @@ async function overlay(page,outcome) {
     window.scrollTo(0, (element?.getBoundingClientRect().top || 0) + scrollY - (innerHeight - 108));
   });
   outcome.before = await hit(button);
-  await page.locator(".install-banner").waitFor({timeout:15000});
-  await delay(400);
+  if (candidate) await delay(13100);
+  else {
+    await page.locator(".install-banner").waitFor({timeout:15000});
+    await delay(400);
+  }
   const same = outcome.after = await hit(button);
   await page.touchscreen.tap(same.x, same.y);
   await delay(250);
@@ -120,7 +126,7 @@ async function cache(page, outcome) {
   await page.reload({waitUntil:"domcontentloaded"});
   await inviteFlow(page,outcome);
 }
-async function run(browser, options, path, scenario, test, prepare) {
+async function run(browser, options, path, scenario, test, prepare, mandatory=true) {
   const context = await browser.newContext({...settings,...options});
   const page = await context.newPage();
   const events = tracking(page);
@@ -148,13 +154,14 @@ async function run(browser, options, path, scenario, test, prepare) {
     await inspect(page,events,path);
     if (scenario === "Safari homepage") outcome.features = await featureProbe(page);
     await test(page,outcome);
-    outcome.ok = true;
+    outcome.ok = !events.js.length && !events.hydration.length && !events.crashed &&
+      (!candidate || scenario !== "WhatsApp short viewport delayed banner" || outcome.openedAfterPhysicalTap);
   } catch (error) {
     outcome.error = describe(error);
     outcome.ok = false;
   } finally {
     await delay(100);
-    if (old) outcome.debug = await page.evaluate(async () => {
+    if (old && !outcome.ok) outcome.debug = await Promise.race([page.evaluate(async () => {
       const badParse = [];
       for (const script of document.querySelectorAll('script[src^="/_next/"]')) {
         const path = new URL(script.src).pathname;
@@ -168,8 +175,9 @@ async function run(browser, options, path, scenario, test, prepare) {
         scripts: [...document.scripts].filter(s => s.src).map(s => new URL(s.src).pathname),
         interactive: Boolean(document.querySelector('button').closest('main')?.onclick),
         state: document.readyState, dialog: document.querySelector('[role=dialog]')?.getAttribute('aria-labelledby')};
-    }).catch(error => ({inspector:String(error.message).split("\n")[0]}));
+    }).catch(error => ({inspector:String(error.message).split("\n")[0]})), delay(3000).then(()=>({inspector:"timeout"}))]);
     notice({...outcome,...events});
+    if (candidate && mandatory && !outcome.ok) failed.push(scenario);
     await context.close();
   }
 }
@@ -180,6 +188,11 @@ async function run(browser, options, path, scenario, test, prepare) {
     await run(browser,{},"/","Safari homepage",homepage);
     await run(browser,{userAgent:shell,viewport:{width:390,height:630}},"/?invito="+invite,"WhatsApp iPhone invite",inviteFlow);
     await run(browser,{userAgent:shell,viewport:{width:390,height:630}},"/","WhatsApp iPhone homepage",homepage);
+    if (version === "1.33.0") {
+      await run(browser,{reducedMotion:"reduce"},"/","Legacy WebKit reduced motion",homepage,undefined,false);
+      await run(browser,{},"/","Legacy WebKit without stylesheets",homepage,
+        (_context,page) => page.route("**/*.css**", route => route.abort()),false);
+    }
     if (!old) {
       await run(browser,{userAgent:shell,viewport:{width:390,height:605}},"/","WhatsApp short viewport delayed banner",overlay);
       await run(browser,{userAgent:shell,viewport:{width:390,height:650}},"/","WhatsApp storage denied (fault injected)",homepage,
@@ -191,7 +204,7 @@ async function run(browser, options, path, scenario, test, prepare) {
         context => context.addInitScript(() => Object.defineProperty(navigator,"serviceWorker",{
           get(){throw new DOMException("Service worker denied","SecurityError");}
         })));
-      await run(browser,{},"/","MQL addListener only (fault injected)",homepage,context=>context.addInitScript(()=>{
+      if (!candidate) await run(browser,{},"/","MQL addListener only (fault injected)",homepage,context=>context.addInitScript(()=>{
         Object.defineProperty(MediaQueryList.prototype,"addEventListener",{value:undefined});
         Object.defineProperty(MediaQueryList.prototype,"removeEventListener",{value:undefined});
       }));
@@ -199,4 +212,5 @@ async function run(browser, options, path, scenario, test, prepare) {
         context=>context.addInitScript(()=>Object.defineProperty(navigator,"standalone",{value:true})));
     }
   } finally { await browser.close(); }
+  if (failed.length) throw Error(failed.join(", "));
 })().catch(error=>{console.error(describe(error)); process.exitCode=1;});

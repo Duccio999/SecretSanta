@@ -63,6 +63,27 @@ jobs:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
         with:
           persist-credentials: false
+      - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020
+        with:
+          node-version: '24'
       - run: |
           npm install --prefix "$RUNNER_TEMP/qa-pw" --no-audit --no-fund "playwright@$PW_VERSION"
+      - name: Compila la candidata con credenziali fittizie
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: http://127.0.0.1:3300
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: local-synthetic-browser-key
+          NEXT_PUBLIC_ENABLE_GOOGLE_AUTH: "true"
+        run: |
+          npm ci --no-audit --no-fund
+          npm run build
+      - name: Confronta la candidata e il sito pubblico
+        env:
+          QA_ORIGIN: http://127.0.0.1:3300
+          QA_CANDIDATE: "1"
+        run: |
+          npm run start -- --hostname 127.0.0.1 --port 3300 > /tmp/ios-next.log 2>&1 &
+          for wait in $(seq 1 30); do
+            if curl -fsS "$QA_ORIGIN" -o /dev/null; then break; fi
+            sleep 1
+          done
           PW_MODULE="$RUNNER_TEMP/qa-pw/node_modules/playwright" node scripts/diagnostics/iphone.cjs

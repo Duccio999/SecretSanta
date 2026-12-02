@@ -76,8 +76,14 @@ export function usePwaInstallation(allowReminder: boolean) {
   }, []);
 
   useEffect(() => {
-    if (!("serviceWorker" in navigator)) return;
-    const serviceWorker = navigator.serviceWorker;
+    let serviceWorker: ServiceWorkerContainer | undefined;
+    try {
+      serviceWorker = navigator.serviceWorker;
+    } catch {
+      // Some embedded browsers expose the property but deny access to it.
+      return;
+    }
+    if (!serviceWorker) return;
     let active = true;
     let registration: ServiceWorkerRegistration | undefined;
     let hadController = Boolean(serviceWorker.controller);
@@ -106,7 +112,7 @@ export function usePwaInstallation(allowReminder: boolean) {
   }, []);
 
   const canRemind = allowReminder && !installed && !postponed &&
-    (platform === "ios" || platform === "in-app" || (platform === "android" && (Boolean(native) || reminder)));
+    (platform === "ios" || (platform === "android" && (Boolean(native) || reminder)));
   useEffect(() => {
     if (!canRemind) {
       setReminder(false);
