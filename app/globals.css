@@ -1,4 +1,5 @@
-@import "tailwindcss";
+@import "tailwindcss" source(none);
+@source inline("sr-only");
 
 @font-face {
   font-family: Cormorant;

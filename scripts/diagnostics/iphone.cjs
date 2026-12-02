@@ -7,7 +7,7 @@ const old = version !== "1.65.1";
 const candidate = process.env.QA_CANDIDATE === "1";
 const failed = [];
 const ua = ios => `Mozilla/5.0 (iPhone; CPU iPhone OS ${ios.replaceAll(".", "_")} like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/${ios} Mobile/15E148 Safari/604.1`;
-const safari = version === "1.27.1" ? ua("15.7") : version.startsWith("1.3") ? ua("16.4") : ua("18.5");
+const safari = version === "1.27.1" ? ua("15.7") : version === "1.33.0" ? ua("16.4") : ua("18.5");
 const shell = safari.replace(/ Version\/\S+| Safari\/\S+/g, "") + " WhatsApp/2.26.1.1";
 const settings = { ...defaultDevice, userAgent:safari, reducedMotion:"no-preference" };
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -182,46 +182,33 @@ async function run(browser, options, path, scenario, test, prepare, mandatory=tr
   }
 }
 (async () => {
-  const postcss = require("postcss");
-  const { readFileSync, readdirSync } = require("node:fs");
-  const dir = ".next/static/chunks";
-  const file = readdirSync(dir).find(name => name.endsWith(".css"));
-  const css = postcss.parse(readFileSync(dir+"/"+file,"utf8"));
-  const layerNodes = css.nodes.filter(node=>node.type === "atrule" && node.name === "layer" && node.nodes?.length);
-  const variants = new Map(layerNodes.map(node=>["alone " + node.params, postcss.root({nodes:[node.clone()]})]));
-  for (const layer of layerNodes) {
-    const subset = css.clone();
-    subset.nodes.find(node=>node.name === "layer" && node.params === layer.params).remove();
-    variants.set("omit " + layer.params, subset);
-  }
-  for (const layer of layerNodes) {
-    for (const pattern of [/backdrop/, /-webkit-appearance:-apple-pay-button/, /:host/, /::file-selector-button/]) {
-      const subset = css.clone();
-      const entry = subset.nodes.find(node=>node.name === "layer" && node.params === layer.params);
-      if (!entry.nodes.some(node=>pattern.test(node.toString()))) continue;
-      for (const node of entry.nodes.slice()) if (pattern.test(node.toString())) node.remove();
-      variants.set("omit " + layer.params + " " + pattern.source, subset);
+  const browser = await webkit.launch();
+  notice({scriptVersion:version,engine:browser.version()});
+  try {
+    await run(browser,{},"/","Safari homepage",homepage);
+    await run(browser,{userAgent:shell,viewport:{width:390,height:630}},"/?invito="+invite,"WhatsApp iPhone invite",inviteFlow);
+    await run(browser,{userAgent:shell,viewport:{width:390,height:630}},"/","WhatsApp iPhone homepage",homepage);
+    if (version === "1.33.0") {
+      await run(browser,{reducedMotion:"reduce"},"/","Legacy WebKit reduced motion",homepage,undefined,false);
     }
-  }
-  async function check(name, subset) {
-    const style = subset.toString();
-    const browser = await webkit.launch();
-    try {
-      await run(browser, {}, "/", name, async (page, outcome) => {
-        await page.waitForFunction(() => {
-          const el = document.querySelector(".hero-actions .primary");
-          return el && Object.keys(el).some(key => key.startsWith("__reactProps"));
-        }, undefined, timeout);
-        await page.locator(".hero-actions .primary").evaluate(node => node.click());
-        await page.getByLabel("Nome del gruppo").waitFor(timeout);
-        outcome.openedCreate = true;
-      }, async (_context,page) => {
-        await page.route(/\.css(?:\?|$)/, route => route.fulfill({ contentType:"text/css; charset=utf-8", body:style }));
-      }, false);
-    } finally { await browser.close(); }
-  }
-  const probes = [...variants];
-  for (let index=0; index<probes.length; index+=4) {
-    await Promise.all(probes.slice(index,index+4).map(([name, indices])=>check(name,indices)));
-  }
+    if (!old) {
+      await run(browser,{userAgent:shell,viewport:{width:390,height:605}},"/","WhatsApp short viewport delayed banner",overlay);
+      await run(browser,{userAgent:shell,viewport:{width:390,height:650}},"/","WhatsApp storage denied (fault injected)",homepage,
+        context => context.addInitScript(() => {
+          for (const storage of ["localStorage","sessionStorage"])
+            Object.defineProperty(window,storage,{ get(){throw new DOMException("Storage denied","SecurityError");} });
+        }));
+      await run(browser,{userAgent:shell},"/?invito="+invite,"WhatsApp serviceWorker access denied (fault injected)",inviteFlow,
+        context => context.addInitScript(() => Object.defineProperty(navigator,"serviceWorker",{
+          get(){throw new DOMException("Service worker denied","SecurityError");}
+        })));
+      if (!candidate) await run(browser,{},"/","MQL addListener only (fault injected)",homepage,context=>context.addInitScript(()=>{
+        Object.defineProperty(MediaQueryList.prototype,"addEventListener",{value:undefined});
+        Object.defineProperty(MediaQueryList.prototype,"removeEventListener",{value:undefined});
+      }));
+      await run(browser,{userAgent:shell,reducedMotion:"reduce"},"/?invito="+invite,"Standalone worker and reload",cache,
+        context=>context.addInitScript(()=>Object.defineProperty(navigator,"standalone",{value:true})));
+    }
+  } finally { await browser.close(); }
+  if (failed.length) throw Error(failed.join(", "));
 })().catch(error=>{console.error(describe(error)); process.exitCode=1;});
