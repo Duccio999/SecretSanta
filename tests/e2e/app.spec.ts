@@ -28,7 +28,9 @@ test("homepage, luci, moduli e collegamento inviti", async ({ page }, info) => {
     .getByRole("button", { name: "Organizza un Secret Santa", exact: true })
     .click();
   await expect(page.getByRole("dialog")).toBeVisible();
-  await page.getByLabel("Nome del gruppo").fill("Amici");
+  const groupName = page.getByLabel("Nome del gruppo");
+  expect(await groupName.evaluate((field) => getComputedStyle(field, "::placeholder").opacity)).toBe("0.5");
+  await groupName.fill("Amici");
   await page.keyboard.press("Escape");
   await expect(
     page.getByRole("button", {
