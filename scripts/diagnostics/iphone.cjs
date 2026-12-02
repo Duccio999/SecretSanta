@@ -7,7 +7,7 @@ const old = version !== "1.65.1";
 const candidate = process.env.QA_CANDIDATE === "1";
 const failed = [];
 const ua = ios => `Mozilla/5.0 (iPhone; CPU iPhone OS ${ios.replaceAll(".", "_")} like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/${ios} Mobile/15E148 Safari/604.1`;
-const safari = version === "1.27.1" ? ua("15.7") : version === "1.33.0" ? ua("16.4") : ua("18.5");
+const safari = version === "1.27.1" ? ua("15.7") : version.startsWith("1.3") ? ua("16.4") : ua("18.5");
 const shell = safari.replace(/ Version\/\S+| Safari\/\S+/g, "") + " WhatsApp/2.26.1.1";
 const settings = { ...defaultDevice, userAgent:safari, reducedMotion:"no-preference" };
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -39,7 +39,9 @@ async function inspect(page, events, path) {
   const response = await page.goto(origin+path, {waitUntil:"domcontentloaded",timeout:18000});
   if (!response) throw Error("Documento privo di risposta");
   events.documentStatus = response.status();
-  events.revision = (response.headers()["x-sottolalbero-revision"] || "").slice(0,12);
+  const revision = response.headers()["x-sottolalbero-revision"];
+  events.revision = (revision || "").slice(0,12);
+  if (process.env.QA_EXPECTED && revision !== process.env.QA_EXPECTED) throw Error("Commit Vercel inatteso");
 }
 async function hit(locator) {
   return locator.evaluate(element => {
@@ -188,9 +190,8 @@ async function run(browser, options, path, scenario, test, prepare, mandatory=tr
     await run(browser,{},"/","Safari homepage",homepage);
     await run(browser,{userAgent:shell,viewport:{width:390,height:630}},"/?invito="+invite,"WhatsApp iPhone invite",inviteFlow);
     await run(browser,{userAgent:shell,viewport:{width:390,height:630}},"/","WhatsApp iPhone homepage",homepage);
-    if (version === "1.33.0") {
-      await run(browser,{reducedMotion:"reduce"},"/","Legacy WebKit reduced motion",homepage,undefined,false);
-    }
+    await run(browser,{userAgent:shell,viewport:{width:390,height:630}},"/accesso/invito/"+invite,"WhatsApp iPhone callback",inviteFlow);
+    if (old) await run(browser,{reducedMotion:"reduce"},"/","Legacy WebKit reduced motion",homepage);
     if (!old) {
       await run(browser,{userAgent:shell,viewport:{width:390,height:605}},"/","WhatsApp short viewport delayed banner",overlay);
       await run(browser,{userAgent:shell,viewport:{width:390,height:650}},"/","WhatsApp storage denied (fault injected)",homepage,
