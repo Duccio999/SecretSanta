@@ -69,6 +69,7 @@ jobs:
       - run: |
           npm install --prefix "$RUNNER_TEMP/qa-pw" --no-audit --no-fund "playwright@$PW_VERSION"
       - name: Attendi la versione corretta e verifica il sito pubblico
+        shell: bash
         env:
           QA_EXPECTED: d51b4d010a10572454ed384ce916b50f706f42ce
           QA_CANDIDATE: "1"
