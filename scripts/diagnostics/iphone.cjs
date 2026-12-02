@@ -53,7 +53,7 @@ async function homepage(page, outcome) {
   await button.waitFor(timeout);
   await button.scrollIntoViewIfNeeded(timeout);
   outcome.hitHome = await hit(button);
-  await button.tap(timeout);
+  await page.touchscreen.tap(outcome.hitHome.x, outcome.hitHome.y);
   await page.getByLabel("Nome del gruppo").waitFor(timeout);
   outcome.openedCreate = true;
   await page.getByRole("button",{name:"Chiudi",exact:true}).tap(timeout);
@@ -127,6 +127,21 @@ async function run(browser, options, path, scenario, test, prepare) {
   // Diagnostics only use public navigation. Refuse all writes to the real backend.
   await page.route(/https:\/\/[^/]+\.supabase\.co\//, route =>
     ["GET","HEAD","OPTIONS"].includes(route.request().method()) ? route.continue() : route.abort());
+  if (old) await page.addInitScript(() => {
+    window.qaErrors = [];
+    addEventListener("error", event => {
+      if (!event.message) return;
+      window.qaErrors.push({
+        message: event.message, file: event.filename ? new URL(event.filename).pathname : "",
+        line: event.lineno, column: event.colno, stack: event.error?.stack?.split("\n").slice(0, 3)
+      });
+    });
+    for (const type of ["touchstart", "touchend", "click"]) {
+      addEventListener(type, event => {
+        (window.qaEvents ??= []).push([type, event.target?.nodeName, event.target?.className?.toString()]);
+      }, true);
+    }
+  });
   const outcome = {scenario};
   try {
     if (prepare) await prepare(context,page);
@@ -139,6 +154,21 @@ async function run(browser, options, path, scenario, test, prepare) {
     outcome.ok = false;
   } finally {
     await delay(100);
+    if (old) outcome.debug = await page.evaluate(async () => {
+      const badParse = [];
+      for (const script of document.querySelectorAll('script[src^="/_next/"]')) {
+        const path = new URL(script.src).pathname;
+        const code = await (await fetch(path)).text();
+        try { new Function(code); } catch (error) {
+          badParse.push({path, error: error.message, bytes: code.length,
+            isModule: script.type === "module"});
+        }
+      }
+      return {errors: window.qaErrors, touches: window.qaEvents, badParse,
+        scripts: [...document.scripts].filter(s => s.src).map(s => new URL(s.src).pathname),
+        interactive: Boolean(document.querySelector('button').closest('main')?.onclick),
+        state: document.readyState, dialog: document.querySelector('[role=dialog]')?.getAttribute('aria-labelledby')};
+    }).catch(error => ({inspector:String(error.message).split("\n")[0]}));
     notice({...outcome,...events});
     await context.close();
   }
