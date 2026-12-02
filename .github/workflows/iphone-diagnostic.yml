@@ -46,12 +46,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - pw: 1.65.1
-            image: mcr.microsoft.com/playwright:v1.65.1-noble@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579
-          - pw: 1.33.0
-            image: mcr.microsoft.com/playwright:v1.33.0-jammy
-          - pw: 1.27.1
-            image: mcr.microsoft.com/playwright:v1.27.1-jammy
+          - pw: 1.34.3
+            image: mcr.microsoft.com/playwright:v1.34.3-jammy
+          - pw: 1.35.1
+            image: mcr.microsoft.com/playwright:v1.35.1-jammy
     runs-on: ubuntu-latest
     timeout-minutes: 10
     container:

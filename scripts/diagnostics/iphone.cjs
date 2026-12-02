@@ -7,7 +7,7 @@ const old = version !== "1.65.1";
 const candidate = process.env.QA_CANDIDATE === "1";
 const failed = [];
 const ua = ios => `Mozilla/5.0 (iPhone; CPU iPhone OS ${ios.replaceAll(".", "_")} like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/${ios} Mobile/15E148 Safari/604.1`;
-const safari = version === "1.27.1" ? ua("15.7") : version === "1.33.0" ? ua("16.4") : ua("18.5");
+const safari = version === "1.27.1" ? ua("15.7") : version.startsWith("1.3") ? ua("16.4") : ua("18.5");
 const shell = safari.replace(/ Version\/\S+| Safari\/\S+/g, "") + " WhatsApp/2.26.1.1";
 const settings = { ...defaultDevice, userAgent:safari, reducedMotion:"no-preference" };
 const delay = ms => new Promise(resolve => setTimeout(resolve, ms));
@@ -188,7 +188,7 @@ async function run(browser, options, path, scenario, test, prepare, mandatory=tr
     await run(browser,{},"/","Safari homepage",homepage);
     await run(browser,{userAgent:shell,viewport:{width:390,height:630}},"/?invito="+invite,"WhatsApp iPhone invite",inviteFlow);
     await run(browser,{userAgent:shell,viewport:{width:390,height:630}},"/","WhatsApp iPhone homepage",homepage);
-    if (version === "1.33.0") {
+    if (old) {
       await run(browser,{reducedMotion:"reduce"},"/","Legacy WebKit reduced motion",homepage,undefined,false);
       await run(browser,{},"/","Legacy WebKit without stylesheets",homepage,
         (_context,page) => page.route("**/*.css**", route => route.abort()),false);
