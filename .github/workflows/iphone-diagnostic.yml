@@ -1,0 +1,68 @@
+name: Diagnostica iPhone WebKit e WhatsApp
+on:
+  push:
+    branches: [diagnosi/iphone-13]
+permissions:
+  contents: read
+jobs:
+  public-http:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Confronta risposte effettive per Safari e WhatsApp
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          from urllib.request import Request, urlopen
+          from concurrent.futures import ThreadPoolExecutor
+          import re, json
+          origin='https://secret-santa-navy-gamma.vercel.app'
+          ua={
+            'Safari iOS 15.7':'Mozilla/5.0 (iPhone; CPU iPhone OS 15_7 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.6 Mobile/15E148 Safari/604.1',
+            'WhatsApp iPhone':'Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Mobile/15E148 WhatsApp/2.26.1.1',
+          }
+          paths=['/','/?invito=CODICEQA13','/accesso/invito/CODICEQA13','/sw.js']
+          def retrieve(path,agent):
+            with urlopen(Request(origin+path,headers={'User-Agent':agent}),timeout=10) as r:
+              return r.status,r.headers,r.read().decode('utf-8','replace')
+          def check(item):
+            name,path=item
+            status,headers,body=retrieve(path,ua[name])
+            assets=set(re.findall(r'(?:src|href)="(/_next/static/[^"?]+)',body))
+            bad=[]
+            for asset in assets:
+              try:
+                code,h,_=retrieve(asset,ua[name])
+                if code!=200 or ('html' in h.get('Content-Type','')): bad.append(code)
+              except Exception as e: bad.append(getattr(e,'code',type(e).__name__))
+            return {'agent':name,'route':path,'status':status,'release':headers.get('X-Sottolalbero-Revision',''),'assets':len(assets),'bad':bad,'cache':headers.get('Cache-Control',''),'og':bool(re.search(r'<meta property="og:url"',body))}
+          with ThreadPoolExecutor(max_workers=8) as pool:
+            for outcome in pool.map(check,[(name,path) for name in ua for path in paths]):
+              print('::notice::'+json.dumps(outcome))
+          PY
+  browsers:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - pw: 1.65.1
+            image: mcr.microsoft.com/playwright:v1.65.1-noble@sha256:1507cbfc550a63a6b7396791ca4f00df17beb56342d2447b3f106c306f525579
+          - pw: 1.33.0
+            image: mcr.microsoft.com/playwright:v1.33.0-jammy
+          - pw: 1.27.1
+            image: mcr.microsoft.com/playwright:v1.27.1-jammy
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    container:
+      image: ${{ matrix.image }}
+      options: --ipc=host
+    env:
+      PW_VERSION: ${{ matrix.pw }}
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          persist-credentials: false
+      - run: |
+          npm install --prefix "$RUNNER_TEMP/qa-pw" --no-audit --no-fund "playwright@$PW_VERSION"
+          PW_MODULE="$RUNNER_TEMP/qa-pw/node_modules/playwright" node scripts/diagnostics/iphone.cjs
