@@ -187,23 +187,23 @@ async function run(browser, options, path, scenario, test, prepare, mandatory=tr
   const dir = ".next/static/chunks";
   const file = readdirSync(dir).find(name => name.endsWith(".css"));
   const css = postcss.parse(readFileSync(dir+"/"+file,"utf8"));
-  const groups = new Map([
-    ["layers", node => node.type === "atrule" && node.name === "layer"],
-    ["property", node => node.type === "atrule" && node.name === "property"],
-    ["fonts", node => node.type === "atrule" && node.name === "font-face"],
-    ["queries", node => node.type === "atrule" && (node.name === "media" || node.name === "supports")],
-    ["keyframes", node => node.type === "atrule" && node.name.includes("keyframes")],
-  ]);
-  const sections = new Map([...groups.keys()].map(name=>[name,[]]));
-  sections.set("custom",[]);
-  for (const [index,node] of css.nodes.entries()) {
-    const group = [...groups].find(([,belongs])=>belongs(node))?.[0] || "custom";
-    sections.get(group).push(index);
-  }
-  async function check(name, indices) {
-    const include = new Set(indices);
+  const layerNodes = css.nodes.filter(node=>node.type === "atrule" && node.name === "layer" && node.nodes?.length);
+  const variants = new Map(layerNodes.map(node=>["alone " + node.params, postcss.root({nodes:[node.clone()]})]));
+  for (const layer of layerNodes) {
     const subset = css.clone();
-    subset.nodes.slice().forEach((node,index)=>{ if (!include.has(index)) node.remove(); });
+    subset.nodes.find(node=>node.name === "layer" && node.params === layer.params).remove();
+    variants.set("omit " + layer.params, subset);
+  }
+  for (const layer of layerNodes) {
+    for (const pattern of [/backdrop/, /-webkit-appearance:-apple-pay-button/, /:host/, /::file-selector-button/]) {
+      const subset = css.clone();
+      const entry = subset.nodes.find(node=>node.name === "layer" && node.params === layer.params);
+      if (!entry.nodes.some(node=>pattern.test(node.toString()))) continue;
+      for (const node of entry.nodes.slice()) if (pattern.test(node.toString())) node.remove();
+      variants.set("omit " + layer.params + " " + pattern.source, subset);
+    }
+  }
+  async function check(name, subset) {
     const style = subset.toString();
     const browser = await webkit.launch();
     try {
@@ -220,12 +220,8 @@ async function run(browser, options, path, scenario, test, prepare, mandatory=tr
       }, false);
     } finally { await browser.close(); }
   }
-  const probes = [
-    ["no CSS declarations", []],
-    ...[...sections].map(([name, indices])=>[name+" only",indices]),
-    ["complete stylesheet", css.nodes.map((_,index)=>index)],
-  ];
-  for (let index=0; index<probes.length; index+=2) {
-    await Promise.all(probes.slice(index,index+2).map(([name, indices])=>check(name,indices)));
+  const probes = [...variants];
+  for (let index=0; index<probes.length; index+=4) {
+    await Promise.all(probes.slice(index,index+4).map(([name, indices])=>check(name,indices)));
   }
 })().catch(error=>{console.error(describe(error)); process.exitCode=1;});
