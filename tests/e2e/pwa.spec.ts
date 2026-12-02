@@ -3,7 +3,7 @@ import { mkdtemp, rm } from "node:fs/promises";
 import { createServer } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { chromium, expect, test, type Page } from "@playwright/test";
+import { chromium, devices, expect, test, type Page } from "@playwright/test";
 
 async function waitForWorker(page: Page) {
   await page.waitForFunction(() => Boolean(navigator.serviceWorker?.controller));
@@ -133,6 +133,56 @@ test("WhatsApp: istruzioni per aprire il sito nel browser", async ({ browser, ba
   } finally {
     await context.close();
   }
+});
+
+test("WhatsApp su iPhone: il promemoria non copre il pulsante principale", async ({ browser, baseURL }, info) => {
+  test.skip(info.project.name !== "iphone", "Mobile touch and WhatsApp user agent");
+  const { defaultBrowserType: _defaultBrowserType, ...iphone } = devices["iPhone 13"];
+  const context = await browser.newContext({
+    ...iphone,
+    baseURL,
+    viewport: { width: 390, height: 605 },
+    userAgent: `${iphone.userAgent} WhatsApp/2.26`,
+  });
+  try {
+    const page = await context.newPage();
+    await page.clock.install();
+    await page.goto("/");
+    await waitForWorker(page);
+    const create = page.getByRole("button", { name: "Organizza un Secret Santa", exact: true });
+    await create.evaluate((button) => {
+      const top = button.getBoundingClientRect().top + scrollY - (innerHeight - 108);
+      window.scrollTo({ top, behavior: "instant" });
+    });
+    await page.clock.fastForward(13_000);
+    await expect(page.getByRole("heading", { name: installHeading })).toHaveCount(0);
+    const button = await create.boundingBox();
+    expect(button).not.toBeNull();
+    await page.touchscreen.tap(button!.x + button!.width / 2, button!.y + button!.height / 2);
+    await expect(page.getByLabel("Nome del gruppo")).toBeVisible();
+  } finally {
+    await context.close();
+  }
+});
+
+test("homepage e invito restano interattivi quando il browser nega il service worker", async ({ page }, info) => {
+  test.skip(info.project.name !== "iphone", "Mobile touch profile");
+  const errors: string[] = [];
+  page.on("pageerror", (error) => errors.push(error.message));
+  await page.addInitScript(() => {
+    Object.defineProperty(navigator, "serviceWorker", {
+      get() { throw new DOMException("Service worker denied", "SecurityError"); },
+    });
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Organizza un Secret Santa", exact: true }).tap();
+  await expect(page.getByLabel("Nome del gruppo")).toBeVisible();
+  await page.goto("/?invito=CODICEQA13");
+  await expect(page.getByLabel("Codice d’invito")).toHaveValue("CODICEQA13");
+  await page.getByLabel("Nome o soprannome").fill("Visitatore QA");
+  await page.getByRole("button", { name: "Continua con email", exact: true }).tap();
+  await expect(page.getByLabel("La tua email")).toBeVisible();
+  expect(errors).toEqual([]);
 });
 
 test("offline: schermata natalizia e cache limitata agli asset pubblici", async ({ page, context }, info) => {
