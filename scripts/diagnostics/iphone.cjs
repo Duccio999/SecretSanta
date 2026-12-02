@@ -202,7 +202,9 @@ async function run(browser, options, path, scenario, test, prepare, mandatory=tr
   }
   async function check(name, indices) {
     const include = new Set(indices);
-    const style = css.nodes.filter((_node,index)=>include.has(index)).map(node=>node.toString()).join("\n");
+    const subset = css.clone();
+    subset.nodes.slice().forEach((node,index)=>{ if (!include.has(index)) node.remove(); });
+    const style = subset.toString();
     const browser = await webkit.launch();
     try {
       await run(browser, {}, "/", name, async (page, outcome) => {
